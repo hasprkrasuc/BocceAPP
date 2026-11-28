@@ -104,6 +104,71 @@ describe('calculateStandings — uvrstitev (točke po zmagah + tiebreaki)', () =
 })
 
 // ────────────────────────────────────────────────────────────────
+// KRITERIJ 4 BZS: skupna razlika match točk pred skupno boule razliko.
+// Dodan 28. 11. 2026 po Super Ligi 2026/27, kjer je ekipa z enim porazom več
+// in najslabšo razliko tekem stala pred dvema, ker je odločila boule razlika.
+// ────────────────────────────────────────────────────────────────
+describe('calculateStandings — kriterij 4 BZS: skupna razlika match točk', () => {
+  it('ob enakih točkah brez medsebojnih odloči razlika match točk, ne boule', () => {
+    // Tri ekipe brez točk, ki se še niso srečale; vsaka je izgubila z X.
+    // Boule je nalašč obrnjen: Z izgubi tesno po boule, a visoko po tekmah.
+    const teams = [makeTeam('z', 'Zabiče'), makeTeam('o', 'Orlek'), makeTeam('p', 'Planina'), makeTeam('x', 'X')]
+    const fixtures = [
+      makeFixture('f1', 'x', 'z', 20, 4),  // Z: razlika match točk −16, boule −2
+      makeFixture('f2', 'x', 'o', 13, 11), // O: −2, boule −80
+      makeFixture('f3', 'x', 'p', 16, 8),  // P: −8, boule −60
+    ]
+    const results = [makeResult('f1', 150, 148), makeResult('f2', 200, 120), makeResult('f3', 190, 130)]
+    const s = calculateStandings(teams, fixtures, makeSeason(), results)
+    expect(s[0].team.id).toBe('x')
+    // Po boule bi bil vrstni red Z, P, O — prav tisti, ki je bil narobe.
+    expect(s.slice(1).map(t => t.team.id)).toEqual(['o', 'p', 'z'])
+  })
+
+  it('ob enaki razliki match točk odloči skupna boule razlika (kriterij 5), ne ime', () => {
+    const teams = [makeTeam('a', 'A'), makeTeam('b', 'B'), makeTeam('x', 'X')]
+    const fixtures = [
+      makeFixture('f1', 'x', 'a', 14, 10), // A: razlika match točk −4
+      makeFixture('f2', 'x', 'b', 14, 10), // B: razlika match točk −4
+    ]
+    const results = [makeResult('f1', 160, 120), makeResult('f2', 160, 150)] // A boule −40, B −10
+    const s = calculateStandings(teams, fixtures, makeSeason(), results)
+    expect(s.slice(1).map(t => t.team.id)).toEqual(['b', 'a'])
+  })
+
+  it('medsebojni dvoboj ostane pred skupno razliko match točk', () => {
+    // A tesno premaga B, B pa ima veliko boljšo skupno razliko match točk.
+    const teams = [makeTeam('a', 'A'), makeTeam('b', 'B'), makeTeam('c', 'C'), makeTeam('d', 'D')]
+    const fixtures = [
+      makeFixture('f1', 'a', 'b', 13, 11), // A dobi medsebojno
+      makeFixture('f2', 'a', 'c', 10, 14), // A izgubi s C
+      makeFixture('f3', 'b', 'd', 24, 0),  // B visoko premaga D
+      makeFixture('f4', 'c', 'd', 14, 10), // C: 4 točke, D: 0
+    ]
+    const s = calculateStandings(teams, fixtures, makeSeason())
+    const a = s.find(t => t.team.id === 'a')!, b = s.find(t => t.team.id === 'b')!
+    expect(a.points).toBe(2); expect(b.points).toBe(2)
+    expect(a.difference).toBeLessThan(b.difference) // A −2, B +22
+    expect(s.map(t => t.team.id)).toEqual(['c', 'a', 'b', 'd'])
+  })
+
+  it('pri OBZ razlike match točk ni — izenačene loči mini-liga, nato ime', () => {
+    // A in B: enake točke, enake točke po igrah, enaka punt razlika, se nista
+    // srečala; B ima boljšo razliko match točk (manj prejetih).
+    const teams = [makeTeam('a', 'A'), makeTeam('b', 'B'), makeTeam('x', 'X'), makeTeam('y', 'Y')]
+    const fixtures = [
+      makeFixture('f1', 'x', 'a', 10, 14), // A: 14:10, razlika +4
+      makeFixture('f2', 'y', 'b', 6, 14),  // B: 14:6, razlika +8
+    ]
+    const results = [makeResult('f1', 100, 120), makeResult('f2', 80, 100)] // obe punt +20
+    const obz = calculateStandings(teams, fixtures, makeSeason({ tier: 'obz' }), results)
+    const bzs = calculateStandings(teams, fixtures, makeSeason(), results)
+    expect(obz.slice(0, 2).map(t => t.team.id)).toEqual(['a', 'b']) // OBZ: po imenu
+    expect(bzs.slice(0, 2).map(t => t.team.id)).toEqual(['b', 'a']) // BZS: razlika match točk
+  })
+})
+
+// ────────────────────────────────────────────────────────────────
 // PRAVILO OBZ (tier 'obz'): točke → dosežene točke po igrah →
 // punt razlika → medsebojne igre. Državne lige obdržijo pravilo BZS.
 // ────────────────────────────────────────────────────────────────
