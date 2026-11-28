@@ -6,10 +6,18 @@
  *   1. točke — zmaga 2, remi 1, poraz 0 (seštevek končnih izidov tekem)
  *   2. medsebojni dvoboji             — seštevek match točk v tekmah med izenačenimi ekipami
  *   3. razlika točk posameznih iger   — boule/disciplinski score razlika v medsebojnih dvobojih
- *   4. razlika v vseh igrah           — skupna boule razlika (vse tekme)
+ *   4. razlika match točk             — skupna razlika match točk (vse tekme)
+ *   5. razlika v vseh igrah           — skupna boule razlika (vse tekme)
  *   (nato po imenu kluba, deterministično)
  *
- * Kriteriji 2–4 pridejo v poštev LE ob enakem številu točk (kriterij 1).
+ * Kriteriji 2–5 pridejo v poštev LE ob enakem številu točk (kriterij 1).
+ *
+ * Kriterij 4 je dodan 28. 11. 2026, ko je lastnik potrdil, da pred skupno boule
+ * razliko šteje skupna razlika match točk. Do tedaj je po medsebojnih dvobojih
+ * odločila neposredno boule razlika: v Super Ligi 2026/27 je po 4. kolu Zabiče
+ * Kozlek (0-4, match točke 19:77) stal pred Planino (0-3, 12:60) in Orlekom
+ * (0-3, 22:50) — tri ekipe brez točk, ki se še niso srečale, in Zabiče je imel
+ * najmanj slabo boule razliko, čeprav en poraz več in najslabšo razliko tekem.
  *
  * PRAVILO OBZ (sezone s `tier === 'obz'`) ima drugačen vrstni red:
  *   1. skupno število točk
@@ -114,18 +122,26 @@ function sortStandings(
     let j = i + 1
     while (j < arr.length && enaka(arr[j], arr[i])) j++
     const group = arr.slice(i, j)
-    if (group.length > 1) rankTiedGroup(group, fixtures, boule)
+    if (group.length > 1) rankTiedGroup(group, fixtures, boule, obz)
     out.push(...group)
     i = j
   }
   return out
 }
 
-/** Razvrsti izenačeno skupino: medsebojni match točke → medsebojna boule razlika → skupna boule razlika → ime. */
+/**
+ * Razvrsti izenačeno skupino: medsebojne match točke → medsebojna boule
+ * razlika → (le BZS) skupna razlika match točk → skupna boule razlika → ime.
+ *
+ * Pri OBZ skupne razlike match točk ni: tam pridejo v skupino le ekipe z enakimi
+ * točkami, enakimi točkami po igrah in enako punt razliko, mini-liga pa je
+ * zadnji kriterij. Merilo za BZS bi pravilo OBZ tiho spremenilo.
+ */
 function rankTiedGroup(
   group: TeamStats[],
   fixtures: LeagueFixture[],
   boule: Record<string, { home: number; away: number }>,
+  obz = false,
 ): void {
   const ids = new Set(group.map(g => g.team.id))
   const h2h = new Map<string, { pts: number; bouleDiff: number }>()
@@ -145,7 +161,8 @@ function rankTiedGroup(
     const A = h2h.get(a.team.id)!, B = h2h.get(b.team.id)!
     if (B.pts !== A.pts) return B.pts - A.pts                         // 2. medsebojni match točke
     if (B.bouleDiff !== A.bouleDiff) return B.bouleDiff - A.bouleDiff // 3. medsebojna boule razlika
-    if (b.bouleDiff !== a.bouleDiff) return b.bouleDiff - a.bouleDiff // 4. skupna boule razlika
+    if (!obz && b.difference !== a.difference) return b.difference - a.difference // 4. skupna razlika match točk (BZS)
+    if (b.bouleDiff !== a.bouleDiff) return b.bouleDiff - a.bouleDiff // 5. skupna boule razlika
     return a.team.club_name.localeCompare(b.team.club_name)
   })
 }
