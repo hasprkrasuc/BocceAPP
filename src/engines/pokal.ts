@@ -135,8 +135,12 @@ export function pokalniPajek(
   ekipe: PokalEkipa[],
   izidi: PokalIzid[] = [],
   velikost = POKAL_VELIKOST,
+  /** Ali ima pokal tekmo za 3. mesto — glej `imaTekmoZaTretje`. */
+  tretjeMesto = false,
 ): PlannedMatch[] {
-  const nacrt = buildBracketFromFirstRound(pariPrvegaKroga(ekipe, velikost), { thirdPlace: false })
+  // Poraženca polfinal v tekmo za 3. mesto postavi `knockoutPropagation` sam,
+  // zmagovalca pa spodnja zanka najde med izidi po paru — kot pri vsaki tekmi.
+  const nacrt = buildBracketFromFirstRound(pariPrvegaKroga(ekipe, velikost), { thirdPlace: tretjeMesto })
 
   const zmagovalci = new Map<string, string>()
   for (const i of izidi) {
@@ -229,10 +233,23 @@ export function pokalniDomacin(
 }
 
 /**
- * Končna uvrstitev pokala iz pajka: zmagovalec finala 1., poraženec 2.,
- * poraženca polfinalov si delita 3. mesto (tekme za 3. mesto v pokalu ni —
- * enako kot deljeni bron na DP). Vrne samo odločena mesta: dokler finale ni
- * odigran, ni nobenega.
+ * Ali ima pokal tekmo za 3. mesto.
+ *
+ * Moški pokal je nima — poraženca polfinal si delita 3. mesto, enako kot
+ * deljeni bron na DP. Zaključni turnir pokala članic pa jo ima: lastnik je to
+ * potrdil 29. 11. 2026, na dan zaključnega turnirja Pokala BZS članice 2026.
+ * Pravilo je na enem mestu, da ga je ob spremembi pravilnika mogoče popraviti
+ * tu in nikjer drugje.
+ */
+export function imaTekmoZaTretje(sezona: { format?: string | null; category?: string | null } | null | undefined): boolean {
+  return sezona?.format === 'pokal' && sezona.category === 'women'
+}
+
+/**
+ * Končna uvrstitev pokala iz pajka: zmagovalec finala 1., poraženec 2.
+ * Če ima pokal tekmo za 3. mesto in je odločena, njen zmagovalec 3., poraženec
+ * 4.; sicer si poraženca polfinal delita 3. mesto. Vrne samo odločena mesta:
+ * dokler finale ni odigran, ni nobenega.
  */
 export function pokalneUvrstitve(pajek: PlannedMatch[]): Map<string, number> {
   const mesta = new Map<string, number>()
@@ -240,12 +257,35 @@ export function pokalneUvrstitve(pajek: PlannedMatch[]): Map<string, number> {
   if (!finale?.winner || !finale.teamA || !finale.teamB) return mesta
   mesta.set(finale.winner, 1)
   mesta.set(finale.winner === finale.teamA ? finale.teamB : finale.teamA, 2)
+  const zaTretje = pajek.find(m => m.stage === 'third_place')
+  if (zaTretje?.winner && zaTretje.teamA && zaTretje.teamB) {
+    mesta.set(zaTretje.winner, 3)
+    mesta.set(zaTretje.winner === zaTretje.teamA ? zaTretje.teamB : zaTretje.teamA, 4)
+    return mesta
+  }
   for (const sf of pajek.filter(m => m.stage === 'sf')) {
     if (!sf.winner || !sf.teamA || !sf.teamB) continue
     const porazenec = sf.winner === sf.teamA ? sf.teamB : sf.teamA
     if (!mesta.has(porazenec)) mesta.set(porazenec, 3)
   }
   return mesta
+}
+
+/**
+ * Končna uvrstitev iz žreba in izidov — z velikostjo pajka, izpeljano iz žreba.
+ *
+ * Rang lestvica je pajek gradila s privzetimi 64 mesti moškega pokala, pokal
+ * članic pa ima 16. Na 64 mestih se 16 žrebanih ekip razporedi drugače, pari se
+ * ne ujemajo z odigranimi tekmami in finale ostane prazen — uvrstitev pokala
+ * članic bi bila brez mest. Stran pokala velikost že računa iz žreba; ta
+ * funkcija stori isto za vse druge porabnike.
+ */
+export function koncneUvrstitvePokala(
+  ekipe: PokalEkipa[],
+  izidi: PokalIzid[],
+  tretjeMesto = false,
+): Map<string, number> {
+  return pokalneUvrstitve(pokalniPajek(ekipe, izidi, velikostPajka(ekipe), tretjeMesto))
 }
 
 /** Ekipe, ki so v prvem krogu proste (nasprotnika ni izžrebal nihče). */

@@ -7,6 +7,7 @@ import WhistleIcon from '../components/WhistleIcon'
 import { formatMatchDateTime } from '../lib/matchDate'
 import {
   pokalniPajek, pokalniDomacin, rangLige, RANG_NEZNAN, velikostPajka, oznakeKrogov,
+  imaTekmoZaTretje,
   type PokalEkipa, type PokalIzid,
 } from '../engines/pokal'
 import { zapisnikJePrazen, type Zapisnik } from '../engines/zapisnikPrazen'
@@ -185,8 +186,16 @@ export default function Pokal() {
   // Velikost pajka pove žreb te sezone, ne konstanta: moški pokal ima 64 mest,
   // pokal članic 16. Od nje so odvisna tudi imena krogov.
   const velikost = velikostPajka(vhod)
+  // Tekma za 3. mesto je ZADNJA v seznamu, za finalom: indeks kroga je tudi
+  // round_number nove tekme, zato finale obdrži svojega, kakor doslej.
+  const tretje = !jeSuper && imaTekmoZaTretje(sezona)
   // oznakeKrogov(2) bi dal »1. krog«, ker veja i === 0 prevlada nad IME_KROGA.
-  const krogi = jeSuper ? superPokalKrogi() : oznakeKrogov(velikost)
+  const krogi = jeSuper
+    ? superPokalKrogi()
+    : [
+        ...oznakeKrogov(velikost),
+        ...(tretje ? [{ stage: 'third_place' as const, naslov: 'Tekma za 3. mesto' }] : []),
+      ]
   const prviKrog = krogi[0]?.stage
 
   /*
@@ -200,7 +209,7 @@ export default function Pokal() {
   let pajek: ReturnType<typeof pokalniPajek> = []
   let napakaPajka = ''
   try {
-    if (vhod.length) pajek = pokalniPajek(vhod, izidi, velikost)
+    if (vhod.length) pajek = pokalniPajek(vhod, izidi, velikost, tretje)
   } catch (err) {
     napakaPajka = err instanceof Error ? err.message : String(err)
   }

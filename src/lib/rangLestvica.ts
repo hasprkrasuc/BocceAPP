@@ -27,7 +27,7 @@ import { supabase } from '../supabase'
 import { aggregatePlayerStats, calculateRang, stripReserve } from '../engines/leagueStats'
 import { placementPoints, placementLabel } from './dpPlacement'
 import { calculateStandings } from '../engines/league'
-import { pokalniPajek, pokalneUvrstitve, type PokalIzid } from '../engines/pokal'
+import { koncneUvrstitvePokala, imaTekmoZaTretje, type PokalIzid } from '../engines/pokal'
 import { veljavneIzdaje } from '../engines/dpSerije'
 import { steVRangSistem, FORMATI_BREZ_RANGA } from '../engines/rangSistem'
 import { tournamentPlayerPoints } from '../engines/tournamentPlacement'
@@ -525,7 +525,9 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
           homeTeamId: f.home_team_id, awayTeamId: f.away_team_id,
           winnerTeamId: (f.home_score ?? 0) > (f.away_score ?? 0) ? f.home_team_id : f.away_team_id,
         }))
-      mesta = pokalneUvrstitve(pokalniPajek(ekipe, izidi))
+      // Velikost pajka iz žreba (pokal članic ima 16 mest, ne 64) in tekma za
+      // 3. mesto, kjer jo pokal ima — oboje enako kot na strani pokala.
+      mesta = koncneUvrstitvePokala(ekipe, izidi, imaTekmoZaTretje(season as { format?: string | null; category?: string | null }))
     } else {
       const standings = calculateStandings(
         (teams ?? []) as LeagueTeam[], (fixtures ?? []) as LeagueFixture[], season)
