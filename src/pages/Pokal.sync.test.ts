@@ -64,7 +64,11 @@ describe('Super Pokal na strani', () => {
   })
 
   test('krog se imenuje Finale, ne »1. krog«', () => {
-    expect(pokal).toMatch(/jeSuper \? superPokalKrogi\(\) : oznakeKrogov\(velikost\)/)
+    // Super Pokal dobi kroge iz superPokalKrogi(); oznakeKrogov velja samo za
+    // pokal (in se mu po potrebi doda tekma za 3. mesto). Oblika zapisa ni
+    // pomembna, pomembno je, da veja jeSuper vodi v superPokalKrogi().
+    expect(pokal).toMatch(/const krogi = jeSuper\s*\?\s*superPokalKrogi\(\)\s*:/)
+    expect(pokal).toMatch(/oznakeKrogov\(velikost\)/)
   })
 
   test('vnos se preveri nad VSEMI ekipami, ne le nad tistimi z mestom', () => {

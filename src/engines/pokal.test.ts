@@ -3,7 +3,7 @@ import { FORMATI_BREZ_RANGA, steVRangSistem } from './rangSistem'
 import {
   pariPrvegaKroga, pokalniPajek, prostiVPrvemKrogu, tekmePrvegaKroga,
   pokalniDomacin, pokalneUvrstitve, rangLige, POKAL_VELIKOST, RANG_NEZNAN,
-  velikostPajka, oznakeKrogov,
+  velikostPajka, oznakeKrogov, imaTekmoZaTretje, koncneUvrstitvePokala,
   type PokalEkipa, type PokalIzid,
 } from './pokal'
 
@@ -410,5 +410,70 @@ describe('Pokal BZS članice 2026 — pajek iz žrebanih številk', () => {
     const rang = new Map<string, number>()
     expect(pokalniDomacin('Šiška', 'Sivke Postojna', rang)).toEqual(['Šiška', 'Sivke Postojna'])
     expect(rangLige('1_liga', 'women')).toBeNull()
+  })
+})
+
+// ────────────────────────────────────────────────────────────────
+// TEKMA ZA 3. MESTO — pokal članic (16 mest). Dodano 29. 11. 2026 na dan
+// zaključnega turnirja Pokala BZS članice 2026. Moški pokal je ostane brez.
+// ────────────────────────────────────────────────────────────────
+describe('tekma za 3. mesto v pokalu članic', () => {
+  const clanice: PokalEkipa[] = Array.from({ length: 16 }, (_, i) => ({ teamId: `t${i + 1}`, drawNumber: i + 1 }))
+
+  /** Odigra pajek do finala: vsako tekmo dobi ekipa A. Tekme za 3. mesto ne. */
+  function doFinala(velikost: number): PokalIzid[] {
+    const izidi: PokalIzid[] = []
+    for (let i = 0; i < 20; i++) {
+      const nove = pokalniPajek(clanice, izidi, velikost, true)
+        .filter(m => !m.isBye && m.teamA && m.teamB && !m.winner && m.stage !== 'third_place')
+      if (!nove.length) break
+      for (const m of nove) izidi.push({ homeTeamId: m.teamA!, awayTeamId: m.teamB!, winnerTeamId: m.teamA! })
+    }
+    return izidi
+  }
+
+  test('pravilo: tekmo za 3. mesto ima samo pokal članic', () => {
+    expect(imaTekmoZaTretje({ format: 'pokal', category: 'women' })).toBe(true)
+    expect(imaTekmoZaTretje({ format: 'pokal', category: 'men' })).toBe(false)
+    expect(imaTekmoZaTretje({ format: 'super_pokal', category: 'women' })).toBe(false)
+    expect(imaTekmoZaTretje(null)).toBe(false)
+  })
+
+  test('v tekmo za 3. mesto prideta poraženca polfinal', () => {
+    const pajek = pokalniPajek(clanice, doFinala(16), 16, true)
+    const porazenca = pajek.filter(m => m.stage === 'sf').map(m => m.winner === m.teamA ? m.teamB : m.teamA)
+    const t3 = pajek.find(m => m.stage === 'third_place')!
+    expect(t3).toBeDefined()
+    expect([t3.teamA, t3.teamB].sort()).toEqual([...porazenca].sort())
+  })
+
+  test('dokler tekma za 3. mesto ni odigrana, si poraženca delita 3. mesto', () => {
+    const pajek = pokalniPajek(clanice, doFinala(16), 16, true)
+    const t3 = pajek.find(m => m.stage === 'third_place')!
+    const mesta = pokalneUvrstitve(pajek)
+    expect(mesta.get(t3.teamA!)).toBe(3)
+    expect(mesta.get(t3.teamB!)).toBe(3)
+  })
+
+  test('po tekmi za 3. mesto: zmagovalec 3., poraženec 4.', () => {
+    const izidi = doFinala(16)
+    const t3 = pokalniPajek(clanice, izidi, 16, true).find(m => m.stage === 'third_place')!
+    izidi.push({ homeTeamId: t3.teamA!, awayTeamId: t3.teamB!, winnerTeamId: t3.teamB! })
+    const mesta = pokalneUvrstitve(pokalniPajek(clanice, izidi, 16, true))
+    expect(mesta.get(t3.teamB!)).toBe(3)
+    expect(mesta.get(t3.teamA!)).toBe(4)
+    expect([...mesta.values()].sort()).toEqual([1, 2, 3, 4])
+  })
+
+  test('koncneUvrstitvePokala vzame velikost iz žreba — 64 mest bi pokal članic pokvarilo', () => {
+    const izidi = doFinala(16)
+    const t3 = pokalniPajek(clanice, izidi, 16, true).find(m => m.stage === 'third_place')!
+    izidi.push({ homeTeamId: t3.teamA!, awayTeamId: t3.teamB!, winnerTeamId: t3.teamA! })
+    const mesta = koncneUvrstitvePokala(clanice, izidi, true)
+    expect([...mesta.values()].sort()).toEqual([1, 2, 3, 4])
+    expect(mesta.get(t3.teamA!)).toBe(3)
+    // Stara pot rang lestvice: privzetih 64 mest — pari se ne ujemajo z
+    // odigranimi tekmami in finale ostane neodločen.
+    expect(pokalneUvrstitve(pokalniPajek(clanice, izidi)).size).toBe(0)
   })
 })
