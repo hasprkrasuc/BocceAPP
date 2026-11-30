@@ -3,7 +3,8 @@
  *
  * Kliče se po vsakem vpisu rezultata (Tournament.handleSaveScore). Dokler
  * prvenstvo ni odigrano do konca, ne naredi ničesar; po zadnji tekmi pa
- * izračuna uvrstitve (engines/vrstniRed) in jih zapiše v
+ * izračuna uvrstitve (engines/vrstniRed; pri sistemu vsak z vsakim lestvica
+ * iz engines/roundRobin) in jih zapiše v
  * `tournament_registrations.final_rank` — od tam jih bereta javni zavihek
  * »Končni vrstni red« in rang lestvica.
  *
@@ -16,7 +17,12 @@ import {
   jePrvenstvoOdigrano, koncniVrstniRedPrvenstva,
   type TekmaVrstnegaReda, type SkupinaVrstnegaReda,
 } from '../engines/vrstniRed'
-import type { MatchStage } from '../types'
+import {
+  koncniVrstniRedVsakZVsakim, jeVsakZVsakimOdigran, type RRMatch,
+} from '../engines/roundRobin'
+import { teamDisplayName } from '../engines/tournament'
+import { PRIJAVA_SELECT } from './tournamentPlayers'
+import type { MatchStage, TournamentRegistration } from '../types'
 
 interface VrsticaTekme {
   stage: MatchStage
@@ -44,6 +50,7 @@ export async function samodejnoZapisiVrstniRed(tournamentId: string): Promise<vo
     const { data: t } = await supabase.from('tournaments')
       .select('kind, format').eq('id', tournamentId).single()
     if (!t || t.kind !== 'championship') return
+    if (t.format === 'round_robin') { await zapisiVsakZVsakim(tournamentId); return }
     if (t.format !== 'groups' && t.format !== 'knockout') return
 
     const [{ data: matches }, { data: groups }] = await Promise.all([
@@ -81,5 +88,44 @@ export async function samodejnoZapisiVrstniRed(tournamentId: string): Promise<vo
     }
   } catch (e) {
     console.warn('Samodejni zapis vrstnega reda ni uspel:', (e as Error).message)
+  }
+}
+
+/**
+ * Vsak z vsakim: končni vrstni red je lestvica po zadnji tekmi
+ * (engines/roundRobin). Ime ekipe — zadnji kriterij — je isto kot na
+ * javni lestvici (`teamDisplayName(…, true)`), da zapisani vrstni red ne
+ * odstopa od prikazanega.
+ */
+async function zapisiVsakZVsakim(tournamentId: string): Promise<void> {
+  const [{ data: matches, error: mErr }, { data: groups, error: gErr }] = await Promise.all([
+    supabase.from('matches')
+      .select('team_a_id, team_b_id, score_a, score_b, is_bye')
+      .eq('tournament_id', tournamentId).eq('stage', 'group'),
+    supabase.from('tournament_groups').select('id').eq('tournament_id', tournamentId),
+  ])
+  if (mErr) throw mErr
+  if (gErr) throw gErr
+  const tekme = (matches ?? []) as RRMatch[]
+  if (!jeVsakZVsakimOdigran(tekme)) return
+
+  const groupIds = (groups ?? []).map(g => g.id as string)
+  if (groupIds.length === 0) return
+  const { data: gt, error: gtErr } = await supabase.from('group_teams')
+    .select(`id, registration_id, registration:tournament_registrations(${PRIJAVA_SELECT})`)
+    .in('group_id', groupIds)
+  if (gtErr) throw gtErr
+  const ekipe = (gt ?? []) as unknown as Array<{
+    id: string; registration_id: string; registration: TournamentRegistration | null
+  }>
+  const poId = new Map(ekipe.map(e => [e.id, e]))
+
+  const mesta = koncniVrstniRedVsakZVsakim(tekme, id => teamDisplayName(poId.get(id)?.registration, true))
+  for (const [team, mesto] of mesta) {
+    const regId = poId.get(team)?.registration_id
+    if (!regId) continue
+    const { error } = await supabase.from('tournament_registrations')
+      .update({ final_rank: mesto }).eq('id', regId).eq('tournament_id', tournamentId)
+    if (error) throw error
   }
 }

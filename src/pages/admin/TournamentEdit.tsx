@@ -6,6 +6,8 @@ import { jeParnoTekmovanje, nosilnaVrednost, DISCIPLINE_TEKMOVANJ, OZNAKE_DISCIP
 import { vprasanjeZaPotrditev, oznakaDiscipline, type DrugoPrvenstvo } from '../../engines/spremembaDiscipline'
 import { normalizirajDisciplino } from '../../engines/tournamentPlacement'
 import { najvisjiRezultat } from '../../engines/rezultatTekme'
+import { razporedVsakZVsakim, preveriSteviloEkip, krogiTekem } from '../../engines/roundRobin'
+import { sklanjaj, TEKME, type Oblike } from '../../engines/sklanjanje'
 import type { DisciplineType } from '../../engines/leagueDisciplines'
 import { pripravljenostIzlocilnih, kljucMesta } from '../../engines/izlocilniNacrt'
 import type { Tournament, TournamentRegistration, TournamentGroup, GroupTeam, GroupDistribution, UserProfile, GuestPlayer, MatchStage } from '../../types'
@@ -27,6 +29,14 @@ import { useAuth } from '../../contexts/AuthContext'
 import type { JudgeOption } from '../../components/GroupBracket'
 
 type Tab = 'registrations' | 'draw' | 'knockout' | 'izbijanje'
+
+/** Oblike za besedila sistema vsak z vsakim (engines/sklanjanje). */
+const POTRJENI_PARI: Oblike = ['potrjen par', 'potrjena para', 'potrjeni pari', 'potrjenih parov']
+const POTRJENI_TEKMOVALCI: Oblike = ['potrjen tekmovalec', 'potrjena tekmovalca', 'potrjeni tekmovalci', 'potrjenih tekmovalcev']
+const PARI: Oblike = ['par', 'para', 'pari', 'parov']
+const TEKMOVALCI: Oblike = ['tekmovalec', 'tekmovalca', 'tekmovalci', 'tekmovalcev']
+/** Tožilnik: »pobriše 3 že vpisane izide«. */
+const VPISANI_IZIDI: Oblike = ['že vpisan izid', 'že vpisana izida', 'že vpisane izide', 'že vpisanih izidov']
 
 function toRangCat(cat: string): RangCategory | null {
   return cat === 'men' || cat === 'women' || cat === 'u18' ? cat : null
@@ -233,6 +243,9 @@ export default function TournamentEdit() {
   // Trenutne izločilne tekme (za ponovni žreb kasnejših krogov)
   type KoMatchRow = { id: string; stage: MatchStage; match_number: number; team_a_id: string | null; team_b_id: string | null; winner_id: string | null; status: string; is_bye: boolean }
   const [koMatches, setKoMatches] = useState<KoMatchRow[]>([])
+  // Vsak z vsakim: tekme edine skupine (za prikaz razporeda in opozorilo pred ponovnim žrebom).
+  type RrMatchRow = { id: string; match_number: number; team_a_id: string | null; team_b_id: string | null; score_a: number | null; score_b: number | null; is_bye: boolean }
+  const [rrMatches, setRrMatches] = useState<RrMatchRow[]>([])
   // Način + ročni pari na krog (za ponovni žreb)
   const [koRoundMethod, setKoRoundMethod] = useState<Record<string, 'auto' | 'draw' | 'manual'>>({})
   const [koRoundPairs, setKoRoundPairs] = useState<Record<string, Array<[string, string]>>>({})
@@ -262,7 +275,9 @@ export default function TournamentEdit() {
 
   // Ob prehodu na nosilni žreb naloži rang lestvico (enkrat).
   useEffect(() => {
-    if (tab === 'draw' && drawMethod === 'seeded' && rangByPlayer === null && !rangLoading) ensureRang()
+    // Vsak z vsakim nosilcev nima — žreb le razdeli številke, igra se vsak z vsakim.
+    if (tab === 'draw' && tournament?.format !== 'round_robin'
+      && drawMethod === 'seeded' && rangByPlayer === null && !rangLoading) ensureRang()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, drawMethod])
 
@@ -341,6 +356,15 @@ export default function TournamentEdit() {
       setGroups((g ?? []) as TournamentGroup[])
       setGroupTeams((gt ?? []) as (GroupTeam & { registration?: TournamentRegistration })[])
       setKoMatches((km ?? []) as KoMatchRow[])
+
+      // Vsak z vsakim: vse tekme so v skupini — izločilnih ni.
+      if ((t as Tournament).format === 'round_robin') {
+        const { data: rr, error: rrErr } = await supabase.from('matches')
+          .select('id, match_number, team_a_id, team_b_id, score_a, score_b, is_bye')
+          .eq('tournament_id', id).eq('stage', 'group').order('match_number')
+        if (rrErr) throw rrErr
+        setRrMatches((rr ?? []) as RrMatchRow[])
+      }
 
       // Izidi izbijanja: svoja tabela, pri drugih sistemih prazna.
       const { data: iz, error: izErr } = await supabase
@@ -794,6 +818,114 @@ export default function TournamentEdit() {
       setMessage('Napaka pri žrebu: ' + (err as Error).message)
     }
     setDrawLoading(false)
+  }
+
+  /**
+   * Žreb za sistem vsak z vsakim: vse potrjene ekipe (3–5) v eno skupino,
+   * žrebane številke 1..N naključno, tekme po Bergerjevem razporedu
+   * (engines/roundRobin). Izidi se vpisujejo na javni strani, končni vrstni
+   * red se po zadnji tekmi zapiše sam (lib/samodejniVrstniRed).
+   */
+  async function handleDrawVsakZVsakim() {
+    const potrjene = registrations.filter(r => r.status === 'confirmed')
+    const napaka = preveriSteviloEkip(potrjene.length)
+    if (napaka) { setMessage(`❌ ${napaka}`); return }
+
+    setDrawLoading(true)
+    setMessage('')
+    try {
+      // Ali žreb že obstaja, preberemo SVEŽE iz baze, ne iz stanja zaslona. Po
+      // delni napaki prejšnjega žreba ali če je žreb medtem opravil kdo drug
+      // (admin in glavni sodnik imata isti zaslon) bi zastarelo stanje
+      // ustvarilo drugo skupino poleg obstoječe: ekipe bi bile na lestvici
+      // dvakrat in prvenstvo se nikoli ne bi samo zaključilo.
+      const [
+        { data: obstojece, error: oErr },
+        { count: vpisanih, error: vErr },
+        { count: uvrscenih, error: uErr },
+      ] = await Promise.all([
+        supabase.from('tournament_groups').select('id').eq('tournament_id', id),
+        supabase.from('matches').select('id', { count: 'exact', head: true })
+          .eq('tournament_id', id).not('score_a', 'is', null),
+        supabase.from('tournament_registrations').select('id', { count: 'exact', head: true })
+          .eq('tournament_id', id).not('final_rank', 'is', null),
+      ])
+      const napakaBranja = oErr ?? vErr ?? uErr
+      if (napakaBranja) throw napakaBranja
+      const stObstojecih = (obstojece ?? []).length
+
+      if (stObstojecih > 0) {
+        const vprasanje = 'Ponoven žreb pobriše obstoječi razpored'
+          + ((vpisanih ?? 0) > 0 ? ` in ${sklanjaj(vpisanih ?? 0, VPISANI_IZIDI)}` : '')
+          + ((uvrscenih ?? 0) > 0
+            ? ', pa tudi končni vrstni red — prvenstvo do vpisa vseh izidov ne bo štelo za rang lestvico'
+            : '')
+          + '. Nadaljujem?'
+        if (!window.confirm(vprasanje)) return
+
+        // Skupina s seboj pobriše ekipe in tekme (ON DELETE CASCADE). RLS
+        // zavrne brisanje brez napake, zato preverimo, da so izginile VSE —
+        // sicer bi nova skupina obstajala poleg stare.
+        const { data: izbrisane, error: delErr } = await supabase
+          .from('tournament_groups').delete().eq('tournament_id', id).select('id')
+        if (delErr) throw delErr
+        if ((izbrisane ?? []).length < stObstojecih) {
+          setMessage(brezUcinka('Obstoječega razporeda', 'brisanje'))
+          await load()
+          return
+        }
+      }
+
+      // Naključni vrstni red (Fisher-Yates) = žrebane številke 1..N.
+      const vrstni = [...potrjene]
+      for (let i = vrstni.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [vrstni[i], vrstni[j]] = [vrstni[j], vrstni[i]]
+      }
+      const razpored = razporedVsakZVsakim(vrstni.length)
+
+      // Končni vrstni red prejšnjega žreba ne velja več.
+      const { error: rankErr } = await supabase.from('tournament_registrations')
+        .update({ final_rank: null }).eq('tournament_id', id).not('final_rank', 'is', null)
+      if (rankErr) throw rankErr
+
+      const { data: skupina, error: gErr } = await supabase.from('tournament_groups')
+        .insert({ tournament_id: id, group_number: 1, status: 'pending', group_size: vrstni.length })
+        .select('id').single()
+      if (gErr) throw gErr
+
+      const { data: ekipe, error: tErr } = await supabase.from('group_teams')
+        .insert(vrstni.map((r, i) => ({ group_id: skupina.id, registration_id: r.id, seed: i + 1 })))
+        .select('id, seed')
+      if (tErr) throw tErr
+      const poStevilki = new Map((ekipe ?? []).map(e => [e.seed as number, e.id as string]))
+
+      const { error: mErr } = await supabase.from('matches').insert(razpored.map(tekma => ({
+        tournament_id: id,
+        group_id: skupina.id,
+        stage: 'group',
+        // 'r' kot pri prvenstvih vsak z vsakim, vnesenih pred tem orodjem.
+        // CHECK posebne vrste ne pozna, prikaz vsak z vsakim pa vrste ne bere.
+        match_type: 'r',
+        match_number: tekma.stevilka,
+        team_a_id: poStevilki.get(tekma.a) ?? null,
+        team_b_id: poStevilki.get(tekma.b) ?? null,
+        is_bye: false,
+        status: 'pending',
+      })))
+      if (mErr) throw mErr
+
+      const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
+      setMessage(`✓ Žreb opravljen: ${sklanjaj(vrstni.length, jePar ? PARI : TEKMOVALCI)}, ${sklanjaj(razpored.length, TEKME)}`)
+      await load()
+    } catch (err) {
+      setMessage('❌ Napaka pri žrebu: ' + (err as Error).message)
+      // Po delni napaki (npr. skupina vstavljena, tekme ne) uskladi zaslon z
+      // bazo, da naslednji poskus vidi, kaj je res tam.
+      await load()
+    } finally {
+      setDrawLoading(false)
+    }
   }
 
   async function handleKnockoutDraw() {
@@ -1296,6 +1428,11 @@ export default function TournamentEdit() {
               { key: 'registrations' as Tab, label: `Prijave (${registrations.length})` },
               { key: 'draw' as Tab, label: `Izločilni žreb${groups.length ? ' ✓' : ''}` },
             ]
+          : tournament.format === 'round_robin'
+          ? [
+              { key: 'registrations' as Tab, label: `Prijave (${registrations.length})` },
+              { key: 'draw' as Tab, label: `Žreb in razpored${groups.length ? ' ✓' : ''}` },
+            ]
           : [
               { key: 'registrations' as Tab, label: `Prijave (${registrations.length})` },
               { key: 'draw' as Tab, label: `Žreb skupin (${groups.length})` },
@@ -1601,6 +1738,97 @@ export default function TournamentEdit() {
       )}
 
       {/* Draw tab */}
+      {tab === 'draw' && tournament.format === 'round_robin' && (() => {
+        const napakaStevila = preveriSteviloEkip(confirmed.length)
+        const n = confirmed.length
+        const skupina = groups[0]
+        const ekipe = skupina
+          ? groupTeams.filter(gt => gt.group_id === skupina.id).sort((a, b) => a.seed - b.seed)
+          : []
+        const imeEkipe = (gtId: string | null) => {
+          const gt = groupTeams.find(x => x.id === gtId)
+          return gt?.registration ? teamDisplayName(gt.registration, true) : '—'
+        }
+        const krogi = krogiTekem(rrMatches)
+        const vpisanih = rrMatches.filter(m => m.score_a != null && m.score_b != null).length
+        // Žreb je zastarel, kadar ekipe v njem niso natanko potrjene prijave.
+        const vZrebu = new Set(ekipe.map(e => e.registration_id))
+        const potrjeneIds = new Set(confirmed.map(r => r.id))
+        const nisoVZrebu = ekipe.length > 0 ? confirmed.filter(r => !vZrebu.has(r.id)) : []
+        const nisoPotrjene = ekipe.filter(e => !potrjeneIds.has(e.registration_id))
+        const imePrijave = (r?: TournamentRegistration) => r ? teamDisplayName(r, true) : 'Neznano'
+        return (
+          <div>
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
+              <p className="text-sm font-semibold text-blue-800 mb-2">
+                Vsak z vsakim — {sklanjaj(n, isPair ? POTRJENI_PARI : POTRJENI_TEKMOVALCI)}
+              </p>
+              <p className="text-xs text-blue-700 mb-3">
+                Vsak igra z vsakim enkrat
+                {!napakaStevila && <> ({sklanjaj((n * (n - 1)) / 2, TEKME)} v {n % 2 === 0 ? n - 1 : n} krogih{n % 2 === 1 ? ', v vsakem krogu eden počiva' : ''})</>}.
+                {!napakaStevila && <> Žreb naključno dodeli številke 1–{n}, razpored je Bergerjev kot pri ligah.</>}
+                Ob enakih točkah odločijo medsebojne tekme, medsebojna razlika in skupna razlika.
+              </p>
+              {napakaStevila && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">⚠️ {napakaStevila}</p>
+              )}
+              {(nisoVZrebu.length > 0 || nisoPotrjene.length > 0) && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+                  ⚠️ Žreb se ne ujema več s potrjenimi prijavami
+                  {nisoVZrebu.length > 0 && <> — niso v žrebu: {nisoVZrebu.map(r => imePrijave(r)).join(', ')}</>}
+                  {nisoPotrjene.length > 0 && <>{nisoVZrebu.length > 0 ? ';' : ' —'} v žrebu, a niso potrjeni: {nisoPotrjene.map(e => imePrijave(e.registration)).join(', ')}</>}
+                  . Ponovi žreb.
+                </p>
+              )}
+              <button onClick={handleDrawVsakZVsakim} disabled={drawLoading || !!napakaStevila}
+                className="bg-bocce-green text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-bocce-green-light transition-colors disabled:opacity-50">
+                {drawLoading ? 'Žrebam...' : groups.length > 0 ? '↺ Ponovi žreb' : 'Naredi žreb'}
+              </button>
+              <p className="text-xs text-gray-500 mt-3">
+                Rezultate vnašaj na <Link to={`${tournament.kind === 'championship' ? '/prvenstva' : '/turnirji'}/${id}`} className="text-bocce-green hover:underline">javni strani</Link>
+                {tournament.kind === 'championship'
+                  ? '; lestvica se sproti računa, končni vrstni red se po zadnji tekmi zapiše sam.'
+                  : '; lestvica se sproti računa.'}
+                {vpisanih > 0 && ` Vpisanih izidov: ${vpisanih} od ${rrMatches.length}.`}
+              </p>
+            </div>
+
+            {ekipe.length > 0 && (
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="bg-white border border-gray-200 rounded-xl p-4">
+                  <h3 className="font-semibold text-bocce-green mb-3">Žrebane številke</h3>
+                  <div className="space-y-1">
+                    {ekipe.map(gt => (
+                      <div key={gt.id} className="flex items-center gap-2 text-sm">
+                        <span className="w-5 h-5 rounded-full bg-bocce-green/10 text-bocce-green text-xs font-bold flex items-center justify-center flex-shrink-0">
+                          {gt.seed}
+                        </span>
+                        <span className="text-gray-700">{gt.registration ? teamDisplayName(gt.registration, true) : 'Neznano'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-white border border-gray-200 rounded-xl p-4">
+                  <h3 className="font-semibold text-bocce-green mb-3">Razpored</h3>
+                  {(krogi ?? [{ krog: 0, tekme: rrMatches }]).map(k => (
+                    <div key={k.krog} className="mb-3 last:mb-0">
+                      {k.krog > 0 && <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">{k.krog}. krog</p>}
+                      {k.tekme.map(m => (
+                        <div key={m.id} className="flex items-center gap-2 text-sm py-0.5">
+                          <span className="w-6 text-xs text-gray-400 text-right">{m.match_number}.</span>
+                          <span className="flex-1 text-right truncate text-gray-700">{imeEkipe(m.team_a_id)}</span>
+                          <span className="font-mono text-xs text-gray-500 px-1">{m.score_a ?? '–'} : {m.score_b ?? '–'}</span>
+                          <span className="flex-1 truncate text-gray-700">{imeEkipe(m.team_b_id)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      })()}
       {tab === 'draw' && tournament.format === 'knockout' && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6">
           <p className="text-sm font-semibold text-amber-800 mb-2">
@@ -1618,7 +1846,7 @@ export default function TournamentEdit() {
           </p>
         </div>
       )}
-      {tab === 'draw' && tournament.format !== 'knockout' && (
+      {tab === 'draw' && tournament.format !== 'knockout' && tournament.format !== 'round_robin' && (
         <div>
           {/* Distribution preview */}
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">

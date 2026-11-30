@@ -253,6 +253,13 @@ export function TournamentDetail() {
   const smeVpisovatiIzbijanje = isAdmin
     || (!!tournament?.chief_judge_id && tournament.chief_judge_id === user?.id)
   /**
+   * Izide vsak z vsakim vpisuje admin, glavni sodnik tega tekmovanja ali
+   * sodnik, dodeljen edini skupini. Enako dovoli baza: politike »Vodja
+   * tekmovanja ureja tekme« in »Sodnik piše rezultate svoje skupine«.
+   */
+  const smeVpisovatiVsakZVsakim = smeVpisovatiIzbijanje
+    || (profile?.role === 'judge' && groups.some(g => !!g.judge_id && g.judge_id === user?.id))
+  /**
    * Končni vrstni red prvenstva — prijave z vpisano uvrstitvijo
    * (`final_rank` zapiše admin v TournamentEdit, bere ga tudi rang lestvica).
    * Deljena mesta (3., 5.–8., 9.–16.) se znotraj mesta uredijo po imenu.
@@ -423,7 +430,11 @@ export function TournamentDetail() {
     if (error) throw error
 
     if (match.group_id) {
-      await propagateGroup(match.group_id)
+      // Pri sistemu vsak z vsakim napredovanja ni: vse tekme in vsi pari so
+      // znani že ob žrebu. Predloge skupin (GROUP_TEMPLATES) bi po številki
+      // tekme vpisovale zmagovalce in poražence v »odvisne« tekme in s tem
+      // prepisale nasprotnike v razporedu.
+      if (tournament?.format !== 'round_robin') await propagateGroup(match.group_id)
     } else if (match.stage !== 'group') {
       // Izločilna tekma (velja za oba formata — čisti izločilni IN skupine→izločilni).
       await propagateKnockout(match.tournament_id)
@@ -701,7 +712,7 @@ export function TournamentDetail() {
         <RoundRobinStandings
           matches={groupMatches}
           registrations={registrations}
-          isAdmin={isAdmin}
+          canScore={smeVpisovatiVsakZVsakim}
           onEnterScore={setScoreMatch}
           groups={groups}
           judges={judges}
