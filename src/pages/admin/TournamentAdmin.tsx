@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase } from '../../supabase'
 import { DISCIPLINE_TEKMOVANJ, OZNAKE_DISCIPLIN } from '../../engines/tournamentPlacement'
+import { NAJVEC_EKIP_VSAK_Z_VSAKIM } from '../../engines/roundRobin'
 import { format } from 'date-fns'
 import type { Tournament, TournamentStatus, TournamentCategory, TournamentKind } from '../../types'
 import type { JudgeOption } from '../../components/GroupBracket'
@@ -70,6 +71,13 @@ export default function TournamentAdmin() {
   async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setSaving(true); setError('')
+    // Vsak z vsakim se igra s 3–5 ekipami v eni skupini (engines/roundRobin).
+    const jeVsakZVsakim = form.format === 'round_robin'
+    if (jeVsakZVsakim && form.max_teams && Number(form.max_teams) > NAJVEC_EKIP_VSAK_Z_VSAKIM) {
+      setError(`Sistem vsak z vsakim se igra z največ ${NAJVEC_EKIP_VSAK_Z_VSAKIM} ekipami.`)
+      setSaving(false)
+      return
+    }
     try {
       const { data, error } = await supabase.from('tournaments').insert({
         name: form.name,
@@ -83,7 +91,8 @@ export default function TournamentAdmin() {
         discipline_type: form.discipline_type || null,
         // Glavni sodnik / vodja tekmovanja — sme vpisovati izide, tudi če ni admin.
         chief_judge_id: form.chief_judge_id || null,
-        max_teams: form.max_teams ? Number(form.max_teams) : null,
+        max_teams: form.max_teams ? Number(form.max_teams)
+          : jeVsakZVsakim ? NAJVEC_EKIP_VSAK_Z_VSAKIM : null,
         registration_deadline: form.registration_deadline || null,
         notes: form.notes || null,
         status: 'draft',
@@ -147,8 +156,15 @@ export default function TournamentAdmin() {
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-bocce-green outline-none">
                   <option value="groups">Skupinski + izločilni</option>
                   <option value="knockout">Direktni izločilni (brez skupin)</option>
+                  <option value="round_robin">Vsak z vsakim (3–5 ekip, enokrožno)</option>
                   <option value="izbijanje">Izbijanje (hitrostno / natančno / štafetno)</option>
                 </select>
+                {form.format === 'round_robin' && (
+                  <p className="text-xs text-gray-400 mt-1">
+                    Vsaka ekipa oziroma tekmovalec igra z vsakim enkrat, po Bergerjevem razporedu.
+                    Ob enakih točkah odločijo medsebojne tekme, medsebojna razlika in skupna razlika.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Disciplina</label>
@@ -219,7 +235,7 @@ export default function TournamentAdmin() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Max ekip</label>
                 <input type="number" value={form.max_teams} onChange={set('max_teams')}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-bocce-green outline-none"
-                  placeholder="32" />
+                  placeholder={form.format === 'round_robin' ? String(NAJVEC_EKIP_VSAK_Z_VSAKIM) : '32'} />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Rok za prijavo</label>

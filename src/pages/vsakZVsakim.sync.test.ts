@@ -1,0 +1,77 @@
+import { describe, test, expect } from 'vitest'
+import stran from './Tournament.tsx?raw'
+import ustvarjanje from './admin/TournamentAdmin.tsx?raw'
+import urejanje from './admin/TournamentEdit.tsx?raw'
+import lestvica from '../components/RoundRobinStandings.tsx?raw'
+import vrstniRed from '../lib/samodejniVrstniRed.ts?raw'
+
+/**
+ * VSAK Z VSAKIM — kar se iz motorja ne vidi.
+ *
+ * Pravila (lestvica, razpored, končni vrstni red) so v engines/roundRobin.ts
+ * s testi. Tu varujemo, da jih strani res uporabijo. Vsako od teh mest bi ob
+ * opustitvi dalo tiho napačen izid, ne zloma: prepisane nasprotnike v
+ * razporedu, lestvico brez medsebojnih tekem, prvenstvo brez točk za rang.
+ */
+
+describe('javna stran', () => {
+  test('vpis izida pri vsak z vsakim NE sproži napredovanja skupine', () => {
+    // propagateGroup vpisuje zmagovalce v »odvisne« tekme po GROUP_TEMPLATES
+    // glede na številko tekme. Pri vsak z vsakim bi s tem prepisal pare v
+    // razporedu (do 30. 11. 2026 se to ni pokazalo samo zato, ker sta bili
+    // obe takšni prvenstvi vneseni naravnost v bazo).
+    const telo = stran.slice(
+      stran.indexOf('async function handleSaveScore'),
+      stran.indexOf('async function propagateGroup'),
+    )
+    expect(telo.length, 'handleSaveScore ni bilo mogoče najti').toBeGreaterThan(0)
+    expect(telo).toMatch(/format !== 'round_robin'\)\s*await propagateGroup\(/)
+  })
+
+  test('izide vpisuje tudi vodja tekmovanja, ne le admin', () => {
+    expect(stran).toMatch(/canScore=\{smeVpisovatiVsakZVsakim\}/)
+    expect(stran).toMatch(/const smeVpisovatiVsakZVsakim = smeVpisovatiIzbijanje/)
+  })
+
+  test('lestvica razvrsti po imenu, ki ga vidi obiskovalec', () => {
+    expect(lestvica).toMatch(/roundRobinStandings\(matches, id => nameOf\(id\)\)/)
+  })
+})
+
+describe('admin', () => {
+  test('format je mogoče izbrati ob ustvarjanju', () => {
+    expect(ustvarjanje).toMatch(/<option value="round_robin">/)
+  })
+
+  test('urejanje ima svoj žreb in ne pade v žreb skupin', () => {
+    expect(urejanje).toMatch(/tournament\.format === 'round_robin'\s*\?\s*\[/)
+    expect(urejanje).toMatch(/tab === 'draw' && tournament\.format === 'round_robin'/)
+    expect(urejanje, 'žreb skupin bi ustvaril tekme po predlogah 3/4/5')
+      .toMatch(/tab === 'draw' && tournament\.format !== 'knockout' && tournament\.format !== 'round_robin'/)
+  })
+
+  test('žreb uporabi motor in preveri, da je stari razpored res izbrisan', () => {
+    const telo = urejanje.slice(
+      urejanje.indexOf('async function handleDrawVsakZVsakim'),
+      urejanje.indexOf('async function handleKnockoutDraw'),
+    )
+    expect(telo.length, 'handleDrawVsakZVsakim ni bilo mogoče najti').toBeGreaterThan(0)
+    expect(telo).toMatch(/preveriSteviloEkip\(/)
+    expect(telo).toMatch(/razporedVsakZVsakim\(/)
+    // RLS zavrne brisanje brez napake — brez .select bi nova skupina nastala poleg stare.
+    expect(telo).toMatch(/\.delete\(\)\.eq\('tournament_id', id\)\.select\('id'\)/)
+    expect(telo, 'stari končni vrstni red mora po ponovnem žrebu izginiti').toMatch(/final_rank: null/)
+  })
+})
+
+describe('končni vrstni red', () => {
+  test('se po zadnji tekmi zapiše tudi pri vsak z vsakim', () => {
+    expect(vrstniRed).toMatch(/format === 'round_robin'\)\s*\{\s*await zapisiVsakZVsakim/)
+    expect(vrstniRed).toMatch(/koncniVrstniRedVsakZVsakim\(/)
+  })
+
+  test('zadnji kriterij je isto ime kot na javni lestvici', () => {
+    expect(vrstniRed).toMatch(/teamDisplayName\(poId\.get\(id\)\?\.registration, true\)/)
+    expect(lestvica).toMatch(/teamDisplayName\(teamReg\[teamId\], true\)/)
+  })
+})
