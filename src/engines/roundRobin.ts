@@ -184,7 +184,7 @@ export function preveriSteviloEkip(stEkip: number): string | null {
     return `Za sistem vsak z vsakim so potrebne vsaj ${NAJMANJ_EKIP_VSAK_Z_VSAKIM} potrjene prijave (zdaj ${stEkip}).`
   }
   if (stEkip > NAJVEC_EKIP_VSAK_Z_VSAKIM) {
-    return `Sistem vsak z vsakim se igra z največ ${NAJVEC_EKIP_VSAK_Z_VSAKIM} ekipami (zdaj ${stEkip} potrjenih). Zavrni odvečne prijave ali izberi skupinski sistem.`
+    return `Sistem vsak z vsakim se igra z največ ${NAJVEC_EKIP_VSAK_Z_VSAKIM} ekipami (zdaj ${stEkip} potrjenih). Zavrni odvečne prijave.`
   }
   return null
 }

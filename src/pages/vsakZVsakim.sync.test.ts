@@ -62,6 +62,20 @@ describe('admin', () => {
     expect(telo).toMatch(/\.delete\(\)\.eq\('tournament_id', id\)\.select\('id'\)/)
     expect(telo, 'stari končni vrstni red mora po ponovnem žrebu izginiti').toMatch(/final_rank: null/)
   })
+
+  test('o obstoječem žrebu odloča baza, ne stanje zaslona', () => {
+    // Po delni napaki ali vzporednem žrebu (admin in glavni sodnik) bi
+    // zastarelo `groups` ustvarilo drugo skupino poleg obstoječe.
+    const telo = urejanje.slice(
+      urejanje.indexOf('async function handleDrawVsakZVsakim'),
+      urejanje.indexOf('async function handleKnockoutDraw'),
+    )
+    expect(telo).toMatch(/from\('tournament_groups'\)\.select\('id'\)\.eq\('tournament_id', id\)/)
+    expect(telo, 'odločitev ne sme sloneti na lokalnem stanju').not.toMatch(/groups\.length/)
+    expect(telo, 'brisanje mora zajeti vse obstoječe skupine').toMatch(/length < stObstojecih/)
+    // Po napaki se zaslon uskladi z bazo.
+    expect(telo.slice(telo.indexOf('} catch (err) {'))).toMatch(/await load\(\)/)
+  })
 })
 
 describe('končni vrstni red', () => {

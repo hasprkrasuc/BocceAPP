@@ -1,6 +1,7 @@
 import LaneInput from './LaneInput'
 import { teamDisplayName } from '../engines/tournament'
 import { roundRobinStandings, krogiTekem } from '../engines/roundRobin'
+import { sklanjaj, TEKME } from '../engines/sklanjanje'
 import type { Match, TournamentRegistration, TournamentGroup } from '../types'
 import type { JudgeOption } from './GroupBracket'
 
@@ -132,7 +133,7 @@ export default function RoundRobinStandings({ matches, registrations, canScore, 
       {/* Razpored in izidi */}
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <div className="bg-gray-100 px-4 py-3">
-          <h3 className="font-semibold text-gray-700">Razpored in izidi ({played.length} tekem)</h3>
+          <h3 className="font-semibold text-gray-700">Razpored in izidi ({sklanjaj(played.length, TEKME)})</h3>
         </div>
         {krogi ? (
           krogi.map(k => {

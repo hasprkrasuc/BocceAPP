@@ -272,7 +272,7 @@ export default function TournamentAdmin() {
                   <h2 className="font-semibold text-gray-800">{t.name}</h2>
                   <span className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">{CATEGORY_LABELS[t.category]}</span>
                 </div>
-                <p className="text-sm text-gray-500">{t.date} · {t.location} · Skupina: {t.group_size} ekip</p>
+                <p className="text-sm text-gray-500">{t.date} · {t.location}{t.format === 'groups' ? ` · Skupina: ${t.group_size} ekip` : ''}</p>
               </div>
               <div className="flex items-center gap-2">
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium

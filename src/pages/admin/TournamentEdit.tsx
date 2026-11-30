@@ -7,6 +7,7 @@ import { vprasanjeZaPotrditev, oznakaDiscipline, type DrugoPrvenstvo } from '../
 import { normalizirajDisciplino } from '../../engines/tournamentPlacement'
 import { najvisjiRezultat } from '../../engines/rezultatTekme'
 import { razporedVsakZVsakim, preveriSteviloEkip, krogiTekem } from '../../engines/roundRobin'
+import { sklanjaj, TEKME, type Oblike } from '../../engines/sklanjanje'
 import type { DisciplineType } from '../../engines/leagueDisciplines'
 import { pripravljenostIzlocilnih, kljucMesta } from '../../engines/izlocilniNacrt'
 import type { Tournament, TournamentRegistration, TournamentGroup, GroupTeam, GroupDistribution, UserProfile, GuestPlayer, MatchStage } from '../../types'
@@ -28,6 +29,14 @@ import { useAuth } from '../../contexts/AuthContext'
 import type { JudgeOption } from '../../components/GroupBracket'
 
 type Tab = 'registrations' | 'draw' | 'knockout' | 'izbijanje'
+
+/** Oblike za besedila sistema vsak z vsakim (engines/sklanjanje). */
+const POTRJENI_PARI: Oblike = ['potrjen par', 'potrjena para', 'potrjeni pari', 'potrjenih parov']
+const POTRJENI_TEKMOVALCI: Oblike = ['potrjen tekmovalec', 'potrjena tekmovalca', 'potrjeni tekmovalci', 'potrjenih tekmovalcev']
+const PARI: Oblike = ['par', 'para', 'pari', 'parov']
+const TEKMOVALCI: Oblike = ['tekmovalec', 'tekmovalca', 'tekmovalci', 'tekmovalcev']
+/** Tožilnik: »pobriše 3 že vpisane izide«. */
+const VPISANI_IZIDI: Oblike = ['že vpisan izid', 'že vpisana izida', 'že vpisane izide', 'že vpisanih izidov']
 
 function toRangCat(cat: string): RangCategory | null {
   return cat === 'men' || cat === 'women' || cat === 'u18' ? cat : null
@@ -266,7 +275,9 @@ export default function TournamentEdit() {
 
   // Ob prehodu na nosilni žreb naloži rang lestvico (enkrat).
   useEffect(() => {
-    if (tab === 'draw' && drawMethod === 'seeded' && rangByPlayer === null && !rangLoading) ensureRang()
+    // Vsak z vsakim nosilcev nima — žreb le razdeli številke, igra se vsak z vsakim.
+    if (tab === 'draw' && tournament?.format !== 'round_robin'
+      && drawMethod === 'seeded' && rangByPlayer === null && !rangLoading) ensureRang()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, drawMethod])
 
@@ -819,14 +830,52 @@ export default function TournamentEdit() {
     const potrjene = registrations.filter(r => r.status === 'confirmed')
     const napaka = preveriSteviloEkip(potrjene.length)
     if (napaka) { setMessage(`❌ ${napaka}`); return }
-    const vpisanih = rrMatches.filter(m => m.score_a != null && m.score_b != null).length
-    if (groups.length > 0 && !window.confirm(vpisanih > 0
-      ? `Ponoven žreb pobriše razpored in ${vpisanih} že vpisanih izidov. Nadaljujem?`
-      : 'Ponoven žreb pobriše obstoječi razpored. Nadaljujem?')) return
 
     setDrawLoading(true)
     setMessage('')
     try {
+      // Ali žreb že obstaja, preberemo SVEŽE iz baze, ne iz stanja zaslona. Po
+      // delni napaki prejšnjega žreba ali če je žreb medtem opravil kdo drug
+      // (admin in glavni sodnik imata isti zaslon) bi zastarelo stanje
+      // ustvarilo drugo skupino poleg obstoječe: ekipe bi bile na lestvici
+      // dvakrat in prvenstvo se nikoli ne bi samo zaključilo.
+      const [
+        { data: obstojece, error: oErr },
+        { count: vpisanih, error: vErr },
+        { count: uvrscenih, error: uErr },
+      ] = await Promise.all([
+        supabase.from('tournament_groups').select('id').eq('tournament_id', id),
+        supabase.from('matches').select('id', { count: 'exact', head: true })
+          .eq('tournament_id', id).not('score_a', 'is', null),
+        supabase.from('tournament_registrations').select('id', { count: 'exact', head: true })
+          .eq('tournament_id', id).not('final_rank', 'is', null),
+      ])
+      const napakaBranja = oErr ?? vErr ?? uErr
+      if (napakaBranja) throw napakaBranja
+      const stObstojecih = (obstojece ?? []).length
+
+      if (stObstojecih > 0) {
+        const vprasanje = 'Ponoven žreb pobriše obstoječi razpored'
+          + ((vpisanih ?? 0) > 0 ? ` in ${sklanjaj(vpisanih ?? 0, VPISANI_IZIDI)}` : '')
+          + ((uvrscenih ?? 0) > 0
+            ? ', pa tudi končni vrstni red — prvenstvo do vpisa vseh izidov ne bo štelo za rang lestvico'
+            : '')
+          + '. Nadaljujem?'
+        if (!window.confirm(vprasanje)) return
+
+        // Skupina s seboj pobriše ekipe in tekme (ON DELETE CASCADE). RLS
+        // zavrne brisanje brez napake, zato preverimo, da so izginile VSE —
+        // sicer bi nova skupina obstajala poleg stare.
+        const { data: izbrisane, error: delErr } = await supabase
+          .from('tournament_groups').delete().eq('tournament_id', id).select('id')
+        if (delErr) throw delErr
+        if ((izbrisane ?? []).length < stObstojecih) {
+          setMessage(brezUcinka('Obstoječega razporeda', 'brisanje'))
+          await load()
+          return
+        }
+      }
+
       // Naključni vrstni red (Fisher-Yates) = žrebane številke 1..N.
       const vrstni = [...potrjene]
       for (let i = vrstni.length - 1; i > 0; i--) {
@@ -835,15 +884,6 @@ export default function TournamentEdit() {
       }
       const razpored = razporedVsakZVsakim(vrstni.length)
 
-      if (groups.length > 0) {
-        // Skupina s seboj pobriše ekipe in tekme (ON DELETE CASCADE). RLS
-        // zavrne brisanje brez napake, zato preverimo, da se je res zgodilo —
-        // sicer bi nova skupina obstajala poleg stare.
-        const { data: izbrisane, error: delErr } = await supabase
-          .from('tournament_groups').delete().eq('tournament_id', id).select('id')
-        if (delErr) throw delErr
-        if ((izbrisane ?? []).length === 0) { setMessage(brezUcinka('Obstoječega razporeda', 'brisanje')); return }
-      }
       // Končni vrstni red prejšnjega žreba ne velja več.
       const { error: rankErr } = await supabase.from('tournament_registrations')
         .update({ final_rank: null }).eq('tournament_id', id).not('final_rank', 'is', null)
@@ -875,10 +915,14 @@ export default function TournamentEdit() {
       })))
       if (mErr) throw mErr
 
-      setMessage(`✓ Žreb opravljen: ${vrstni.length} ${jeParnoTekmovanje(tournament?.format, tournament?.discipline_type) ? 'parov' : 'tekmovalcev'}, ${razpored.length} tekem`)
+      const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
+      setMessage(`✓ Žreb opravljen: ${sklanjaj(vrstni.length, jePar ? PARI : TEKMOVALCI)}, ${sklanjaj(razpored.length, TEKME)}`)
       await load()
     } catch (err) {
       setMessage('❌ Napaka pri žrebu: ' + (err as Error).message)
+      // Po delni napaki (npr. skupina vstavljena, tekme ne) uskladi zaslon z
+      // bazo, da naslednji poskus vidi, kaj je res tam.
+      await load()
     } finally {
       setDrawLoading(false)
     }
@@ -1707,25 +1751,33 @@ export default function TournamentEdit() {
         }
         const krogi = krogiTekem(rrMatches)
         const vpisanih = rrMatches.filter(m => m.score_a != null && m.score_b != null).length
-        const enota = isPair ? 'parov' : 'tekmovalcev'
+        // Žreb je zastarel, kadar ekipe v njem niso natanko potrjene prijave.
+        const vZrebu = new Set(ekipe.map(e => e.registration_id))
+        const potrjeneIds = new Set(confirmed.map(r => r.id))
+        const nisoVZrebu = ekipe.length > 0 ? confirmed.filter(r => !vZrebu.has(r.id)) : []
+        const nisoPotrjene = ekipe.filter(e => !potrjeneIds.has(e.registration_id))
+        const imePrijave = (r?: TournamentRegistration) => r ? teamDisplayName(r, true) : 'Neznano'
         return (
           <div>
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
               <p className="text-sm font-semibold text-blue-800 mb-2">
-                Vsak z vsakim — {n} potrjenih {enota}
+                Vsak z vsakim — {sklanjaj(n, isPair ? POTRJENI_PARI : POTRJENI_TEKMOVALCI)}
               </p>
               <p className="text-xs text-blue-700 mb-3">
                 Vsak igra z vsakim enkrat
-                {!napakaStevila && <> ({(n * (n - 1)) / 2} tekem v {n % 2 === 0 ? n - 1 : n} krogih{n % 2 === 1 ? ', v vsakem krogu en počiva' : ''})</>}.
-                Žreb naključno dodeli številke 1–{n}, razpored je Bergerjev kot pri ligah.
+                {!napakaStevila && <> ({sklanjaj((n * (n - 1)) / 2, TEKME)} v {n % 2 === 0 ? n - 1 : n} krogih{n % 2 === 1 ? ', v vsakem krogu eden počiva' : ''})</>}.
+                {!napakaStevila && <> Žreb naključno dodeli številke 1–{n}, razpored je Bergerjev kot pri ligah.</>}
                 Ob enakih točkah odločijo medsebojne tekme, medsebojna razlika in skupna razlika.
               </p>
               {napakaStevila && (
                 <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">⚠️ {napakaStevila}</p>
               )}
-              {ekipe.length > 0 && ekipe.length !== n && (
+              {(nisoVZrebu.length > 0 || nisoPotrjene.length > 0) && (
                 <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
-                  ⚠️ Žreb je bil opravljen s {ekipe.length} {enota}, potrjenih je zdaj {n}. Ponovi žreb.
+                  ⚠️ Žreb se ne ujema več s potrjenimi prijavami
+                  {nisoVZrebu.length > 0 && <> — niso v žrebu: {nisoVZrebu.map(r => imePrijave(r)).join(', ')}</>}
+                  {nisoPotrjene.length > 0 && <>{nisoVZrebu.length > 0 ? ';' : ' —'} v žrebu, a niso potrjeni: {nisoPotrjene.map(e => imePrijave(e.registration)).join(', ')}</>}
+                  . Ponovi žreb.
                 </p>
               )}
               <button onClick={handleDrawVsakZVsakim} disabled={drawLoading || !!napakaStevila}
