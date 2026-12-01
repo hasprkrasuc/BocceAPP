@@ -934,6 +934,8 @@ export default function TournamentEdit() {
       })))
       if (mErr) throw mErr
 
+      // Ročni obrazec naj kaže pravkar shranjeni žreb, ne prejšnjega.
+      setRrStevilke(Object.fromEntries(vrstni.map((r, i) => [r.id, String(i + 1)])))
       const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
       setMessage(`✓ ${rocno ? 'Številke iz žreba shranjene' : 'Žreb opravljen'}: ${sklanjaj(vrstni.length, jePar ? PARI : TEKMOVALCI)}, ${sklanjaj(razpored.length, TEKME)}`)
       await load()
@@ -1776,15 +1778,26 @@ export default function TournamentEdit() {
         const nisoVZrebu = ekipe.length > 0 ? confirmed.filter(r => !vZrebu.has(r.id)) : []
         const nisoPotrjene = ekipe.filter(e => !potrjeneIds.has(e.registration_id))
         const imePrijave = (r?: TournamentRegistration) => r ? teamDisplayName(r, true) : 'Neznano'
-        // Ročni vnos: številka ali null po vrstnem redu potrjenih prijav.
-        const rocneStevilke = confirmed.map(r => rrStevilke[r.id] ? Number(rrStevilke[r.id]) : null)
+        // Ročni vnos: številka ali null po vrstnem redu potrjenih prijav. Kar
+        // izbirnik ne more pokazati (zunaj 1..N, npr. po zavrnjeni prijavi),
+        // šteje kot nevpisano — sicer bi bilo polje videti prazno, preverba pa
+        // bi javila »vpisano 5«.
+        const rocneStevilke = confirmed.map(r => {
+          const st = Number(rrStevilke[r.id])
+          return Number.isInteger(st) && st >= 1 && st <= n ? st : null
+        })
         const napakaVnosa = rrNacin === 'rocno' ? preveriRocniZreb(rocneStevilke) : null
         const izberiNacin = (nacin: 'nakljucno' | 'rocno') => {
-          setRrNacin(nacin)
-          // Ob prvem preklopu predizpolni številke obstoječega žreba.
-          if (nacin === 'rocno' && Object.keys(rrStevilke).length === 0 && ekipe.length > 0) {
-            setRrStevilke(Object.fromEntries(ekipe.map(e => [e.registration_id, String(e.seed)])))
+          // Ob VSAKEM preklopu na ročni vnos predizpolni številke trenutnega
+          // žreba. Samo ob prvem preklopu bi po novem naključnem žrebu obrazec
+          // kazal številke prejšnjega — in popravek dveh zamenjanih listkov bi
+          // tiho zapisal stari žreb.
+          if (nacin === 'rocno' && rrNacin !== 'rocno') {
+            setRrStevilke(Object.fromEntries(ekipe
+              .filter(e => potrjeneIds.has(e.registration_id) && e.seed <= n)
+              .map(e => [e.registration_id, String(e.seed)])))
           }
+          setRrNacin(nacin)
         }
         return (
           <div>

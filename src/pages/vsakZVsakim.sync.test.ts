@@ -113,6 +113,15 @@ describe('ročni vnos žrebnih številk', () => {
     expect(telo).toMatch(/if \(rocno\) \{\s*vrstni\.sort\(/)
   })
 
+  test('obrazec kaže trenutni žreb, ne prejšnjega', () => {
+    // Predizpolnitev samo ob prvem preklopu (prazno stanje) je po novem
+    // naključnem žrebu kazala stare številke.
+    expect(urejanje).toMatch(/if \(nacin === 'rocno' && rrNacin !== 'rocno'\)/)
+    expect(urejanje).not.toMatch(/Object\.keys\(rrStevilke\)\.length === 0/)
+    expect(telo, 'po uspešnem žrebu se obrazec uskladi s shranjenimi številkami')
+      .toMatch(/setRrStevilke\(Object\.fromEntries\(vrstni\.map/)
+  })
+
   test('gumb ne poda dogodka klika namesto številk', () => {
     // onClick={handleDrawVsakZVsakim} bi kot `rocno` podal MouseEvent in
     // naključni žreb bi se obnašal kot (neveljaven) ročni vnos.
