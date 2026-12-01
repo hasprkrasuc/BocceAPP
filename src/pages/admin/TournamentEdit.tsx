@@ -6,7 +6,7 @@ import { jeParnoTekmovanje, nosilnaVrednost, DISCIPLINE_TEKMOVANJ, OZNAKE_DISCIP
 import { vprasanjeZaPotrditev, oznakaDiscipline, type DrugoPrvenstvo } from '../../engines/spremembaDiscipline'
 import { normalizirajDisciplino } from '../../engines/tournamentPlacement'
 import { najvisjiRezultat } from '../../engines/rezultatTekme'
-import { razporedVsakZVsakim, preveriSteviloEkip, krogiTekem } from '../../engines/roundRobin'
+import { razporedVsakZVsakim, preveriSteviloEkip, preveriRocniZreb, krogiTekem } from '../../engines/roundRobin'
 import { sklanjaj, TEKME, type Oblike } from '../../engines/sklanjanje'
 import type { DisciplineType } from '../../engines/leagueDisciplines'
 import { pripravljenostIzlocilnih, kljucMesta } from '../../engines/izlocilniNacrt'
@@ -246,6 +246,10 @@ export default function TournamentEdit() {
   // Vsak z vsakim: tekme edine skupine (za prikaz razporeda in opozorilo pred ponovnim žrebom).
   type RrMatchRow = { id: string; match_number: number; team_a_id: string | null; team_b_id: string | null; score_a: number | null; score_b: number | null; is_bye: boolean }
   const [rrMatches, setRrMatches] = useState<RrMatchRow[]>([])
+  // Vsak z vsakim: žreb naključno v aplikaciji ali ročni vnos številk iz žreba z listki.
+  const [rrNacin, setRrNacin] = useState<'nakljucno' | 'rocno'>('nakljucno')
+  // Ročni vnos: id prijave → izžrebana številka (prazno = še ni vpisana).
+  const [rrStevilke, setRrStevilke] = useState<Record<string, string>>({})
   // Način + ročni pari na krog (za ponovni žreb)
   const [koRoundMethod, setKoRoundMethod] = useState<Record<string, 'auto' | 'draw' | 'manual'>>({})
   const [koRoundPairs, setKoRoundPairs] = useState<Record<string, Array<[string, string]>>>({})
@@ -822,14 +826,25 @@ export default function TournamentEdit() {
 
   /**
    * Žreb za sistem vsak z vsakim: vse potrjene ekipe (3–5) v eno skupino,
-   * žrebane številke 1..N naključno, tekme po Bergerjevem razporedu
-   * (engines/roundRobin). Izidi se vpisujejo na javni strani, končni vrstni
-   * red se po zadnji tekmi zapiše sam (lib/samodejniVrstniRed).
+   * žrebane številke 1..N, tekme po Bergerjevem razporedu (engines/roundRobin).
+   * Izidi se vpisujejo na javni strani, končni vrstni red se po zadnji tekmi
+   * zapiše sam (lib/samodejniVrstniRed).
+   *
+   * @param rocno številke iz žreba z listki (id prijave → številka). Brez
+   *   njih aplikacija številke dodeli naključno. Ročni vnos je potreben, ker
+   *   se na prvenstvih žreba na kraju samem — razpored v aplikaciji mora
+   *   ustrezati izžrebanim številkam, sicer bi pari igrali drugače, kot kaže
+   *   aplikacija.
    */
-  async function handleDrawVsakZVsakim() {
+  async function handleDrawVsakZVsakim(rocno?: Record<string, number | null>) {
     const potrjene = registrations.filter(r => r.status === 'confirmed')
     const napaka = preveriSteviloEkip(potrjene.length)
     if (napaka) { setMessage(`❌ ${napaka}`); return }
+    // Ročne številke preveri motor, PREDEN se kar koli pobriše.
+    if (rocno) {
+      const napakaVnosa = preveriRocniZreb(potrjene.map(r => rocno[r.id] ?? null))
+      if (napakaVnosa) { setMessage(`❌ ${napakaVnosa}`); return }
+    }
 
     setDrawLoading(true)
     setMessage('')
@@ -876,11 +891,15 @@ export default function TournamentEdit() {
         }
       }
 
-      // Naključni vrstni red (Fisher-Yates) = žrebane številke 1..N.
+      // Vrstni red = žrebane številke 1..N: ročno vpisane ali naključne (Fisher-Yates).
       const vrstni = [...potrjene]
-      for (let i = vrstni.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [vrstni[i], vrstni[j]] = [vrstni[j], vrstni[i]]
+      if (rocno) {
+        vrstni.sort((a, b) => (rocno[a.id] ?? 0) - (rocno[b.id] ?? 0))
+      } else {
+        for (let i = vrstni.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [vrstni[i], vrstni[j]] = [vrstni[j], vrstni[i]]
+        }
       }
       const razpored = razporedVsakZVsakim(vrstni.length)
 
@@ -915,8 +934,10 @@ export default function TournamentEdit() {
       })))
       if (mErr) throw mErr
 
+      // Ročni obrazec naj kaže pravkar shranjeni žreb, ne prejšnjega.
+      setRrStevilke(Object.fromEntries(vrstni.map((r, i) => [r.id, String(i + 1)])))
       const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
-      setMessage(`✓ Žreb opravljen: ${sklanjaj(vrstni.length, jePar ? PARI : TEKMOVALCI)}, ${sklanjaj(razpored.length, TEKME)}`)
+      setMessage(`✓ ${rocno ? 'Številke iz žreba shranjene' : 'Žreb opravljen'}: ${sklanjaj(vrstni.length, jePar ? PARI : TEKMOVALCI)}, ${sklanjaj(razpored.length, TEKME)}`)
       await load()
     } catch (err) {
       setMessage('❌ Napaka pri žrebu: ' + (err as Error).message)
@@ -1757,6 +1778,27 @@ export default function TournamentEdit() {
         const nisoVZrebu = ekipe.length > 0 ? confirmed.filter(r => !vZrebu.has(r.id)) : []
         const nisoPotrjene = ekipe.filter(e => !potrjeneIds.has(e.registration_id))
         const imePrijave = (r?: TournamentRegistration) => r ? teamDisplayName(r, true) : 'Neznano'
+        // Ročni vnos: številka ali null po vrstnem redu potrjenih prijav. Kar
+        // izbirnik ne more pokazati (zunaj 1..N, npr. po zavrnjeni prijavi),
+        // šteje kot nevpisano — sicer bi bilo polje videti prazno, preverba pa
+        // bi javila »vpisano 5«.
+        const rocneStevilke = confirmed.map(r => {
+          const st = Number(rrStevilke[r.id])
+          return Number.isInteger(st) && st >= 1 && st <= n ? st : null
+        })
+        const napakaVnosa = rrNacin === 'rocno' ? preveriRocniZreb(rocneStevilke) : null
+        const izberiNacin = (nacin: 'nakljucno' | 'rocno') => {
+          // Ob VSAKEM preklopu na ročni vnos predizpolni številke trenutnega
+          // žreba. Samo ob prvem preklopu bi po novem naključnem žrebu obrazec
+          // kazal številke prejšnjega — in popravek dveh zamenjanih listkov bi
+          // tiho zapisal stari žreb.
+          if (nacin === 'rocno' && rrNacin !== 'rocno') {
+            setRrStevilke(Object.fromEntries(ekipe
+              .filter(e => potrjeneIds.has(e.registration_id) && e.seed <= n)
+              .map(e => [e.registration_id, String(e.seed)])))
+          }
+          setRrNacin(nacin)
+        }
         return (
           <div>
             <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6">
@@ -1766,7 +1808,7 @@ export default function TournamentEdit() {
               <p className="text-xs text-blue-700 mb-3">
                 Vsak igra z vsakim enkrat
                 {!napakaStevila && <> ({sklanjaj((n * (n - 1)) / 2, TEKME)} v {n % 2 === 0 ? n - 1 : n} krogih{n % 2 === 1 ? ', v vsakem krogu eden počiva' : ''})</>}.
-                {!napakaStevila && <> Žreb naključno dodeli številke 1–{n}, razpored je Bergerjev kot pri ligah.</>}
+                {!napakaStevila && <> Žreb dodeli številke 1–{n} — naključno v aplikaciji ali ročno iz žreba z listki; razpored je Bergerjev kot pri ligah.</>}
                 Ob enakih točkah odločijo medsebojne tekme, medsebojna razlika in skupna razlika.
               </p>
               {napakaStevila && (
@@ -1780,9 +1822,50 @@ export default function TournamentEdit() {
                   . Ponovi žreb.
                 </p>
               )}
-              <button onClick={handleDrawVsakZVsakim} disabled={drawLoading || !!napakaStevila}
+              {!napakaStevila && (
+                <div className="flex items-center gap-2 mb-3 flex-wrap">
+                  <span className="text-xs text-blue-700 font-medium">Način žreba:</span>
+                  {([['nakljucno', 'Naključni (aplikacija)'], ['rocno', 'Ročni vnos (žreb z listki)']] as const).map(([m, label]) => (
+                    <button key={m} onClick={() => izberiNacin(m)}
+                      className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${rrNacin === m
+                        ? 'bg-bocce-green text-white border-bocce-green'
+                        : 'bg-white text-gray-600 border-blue-300 hover:bg-blue-50'}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {rrNacin === 'rocno' && !napakaStevila && (
+                <div className="bg-white border border-blue-200 rounded-lg p-3 mb-3 space-y-1.5">
+                  <p className="text-xs text-gray-600 mb-1">
+                    Vsak {isPair ? 'par' : 'tekmovalec'} izžreba listek s številko 1–{n}. Izberi izžrebano številko pri vsakem.
+                  </p>
+                  {confirmed.map(r => (
+                    <label key={r.id} className="flex items-center gap-2 text-sm">
+                      <select value={rrStevilke[r.id] ?? ''} disabled={drawLoading}
+                        onChange={e => setRrStevilke(prev => ({ ...prev, [r.id]: e.target.value }))}
+                        className="w-16 border border-gray-300 rounded-lg px-2 py-1 text-sm text-center bg-white focus:ring-2 focus:ring-bocce-green outline-none">
+                        <option value="">–</option>
+                        {Array.from({ length: n }, (_, i) => i + 1).map(st => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                      </select>
+                      <span className="text-gray-700">{teamDisplayName(r, true)}</span>
+                    </label>
+                  ))}
+                  {napakaVnosa && <p className="text-xs text-amber-700 pt-1">⚠️ {napakaVnosa}</p>}
+                </div>
+              )}
+              <button
+                onClick={() => rrNacin === 'rocno'
+                  ? handleDrawVsakZVsakim(Object.fromEntries(confirmed.map((r, i) => [r.id, rocneStevilke[i]])))
+                  : handleDrawVsakZVsakim()}
+                disabled={drawLoading || !!napakaStevila || !!napakaVnosa}
                 className="bg-bocce-green text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-bocce-green-light transition-colors disabled:opacity-50">
-                {drawLoading ? 'Žrebam...' : groups.length > 0 ? '↺ Ponovi žreb' : 'Naredi žreb'}
+                {drawLoading ? 'Shranjujem...'
+                  : rrNacin === 'rocno'
+                    ? (groups.length > 0 ? '↺ Shrani nove številke in razpored' : 'Shrani številke in ustvari razpored')
+                    : (groups.length > 0 ? '↺ Ponovi žreb' : 'Naredi žreb')}
               </button>
               <p className="text-xs text-gray-500 mt-3">
                 Rezultate vnašaj na <Link to={`${tournament.kind === 'championship' ? '/prvenstva' : '/turnirji'}/${id}`} className="text-bocce-green hover:underline">javni strani</Link>

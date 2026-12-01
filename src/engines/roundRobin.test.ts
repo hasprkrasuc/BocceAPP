@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import {
-  roundRobinStandings, razporedVsakZVsakim, preveriSteviloEkip, krogiTekem,
+  roundRobinStandings, razporedVsakZVsakim, preveriSteviloEkip, preveriRocniZreb, krogiTekem,
   jeVsakZVsakimOdigran, koncniVrstniRedVsakZVsakim,
   NAJMANJ_EKIP_VSAK_Z_VSAKIM, NAJVEC_EKIP_VSAK_Z_VSAKIM,
   type RRMatch,
@@ -159,6 +159,29 @@ describe('razporedVsakZVsakim — Berger, enokrožno, 3–5 ekip', () => {
     expect(preveriSteviloEkip(3)).toBeNull()
     expect(preveriSteviloEkip(5)).toBeNull()
     expect(preveriSteviloEkip(6)).toMatch(/največ 5/)
+  })
+})
+
+describe('preveriRocniZreb — žreb z listki', () => {
+  test('popoln vnos je v redu, ne glede na vrstni red ekip', () => {
+    expect(preveriRocniZreb([3, 1, 5, 2, 4])).toBeNull()
+    expect(preveriRocniZreb([1, 2, 3])).toBeNull()
+  })
+
+  test('manjkajoče številke', () => {
+    expect(preveriRocniZreb([null, null, null, null, null])).toMatch(/Vpiši žrebne številke \(1–5\)/)
+    expect(preveriRocniZreb([3, null, 5, undefined, 4])).toMatch(/manjka še 2 od 5/)
+  })
+
+  test('številka zunaj 1..N ali necela', () => {
+    expect(preveriRocniZreb([1, 2, 3, 4, 6])).toMatch(/od 1 do 5 \(vpisano 6\)/)
+    expect(preveriRocniZreb([0, 1, 2, 3])).toMatch(/od 1 do 4 \(vpisano 0\)/)
+    expect(preveriRocniZreb([1, 2.5, 3])).toMatch(/vpisano 2.5/)
+    expect(preveriRocniZreb([1, NaN, 3])).toMatch(/vpisano NaN/)
+  })
+
+  test('podvojena številka', () => {
+    expect(preveriRocniZreb([2, 1, 2, 4, 5])).toBe('Številka 2 je vpisana dvakrat.')
   })
 })
 
