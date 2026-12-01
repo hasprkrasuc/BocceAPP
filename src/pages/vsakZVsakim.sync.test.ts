@@ -89,3 +89,34 @@ describe('končni vrstni red', () => {
     expect(lestvica).toMatch(/teamDisplayName\(teamReg\[teamId\], true\)/)
   })
 })
+
+/**
+ * ROČNI VNOS ŽREBNIH ŠTEVILK (žreb z listki).
+ *
+ * Na prvenstvih se žreba na kraju samem. Če aplikacija številke dodeli
+ * naključno, se njen razpored ne ujema z izžrebanim — pari bi po aplikaciji
+ * igrali drugače kot na igrišču.
+ */
+describe('ročni vnos žrebnih številk', () => {
+  const telo = urejanje.slice(
+    urejanje.indexOf('async function handleDrawVsakZVsakim'),
+    urejanje.indexOf('async function handleKnockoutDraw'),
+  )
+
+  test('številke preveri motor, preden se kar koli pobriše', () => {
+    const preveri = telo.indexOf('preveriRocniZreb(')
+    expect(preveri, 'ročne številke se ne preverijo').toBeGreaterThan(0)
+    expect(preveri, 'preverba mora biti pred brisanjem starega žreba').toBeLessThan(telo.indexOf('.delete()'))
+  })
+
+  test('vrstni red ekip sledi vpisanim številkam, ne naključju', () => {
+    expect(telo).toMatch(/if \(rocno\) \{\s*vrstni\.sort\(/)
+  })
+
+  test('gumb ne poda dogodka klika namesto številk', () => {
+    // onClick={handleDrawVsakZVsakim} bi kot `rocno` podal MouseEvent in
+    // naključni žreb bi se obnašal kot (neveljaven) ročni vnos.
+    expect(urejanje).not.toMatch(/onClick=\{handleDrawVsakZVsakim\}/)
+    expect(urejanje).toMatch(/onClick=\{\(\) => rrNacin === 'rocno'/)
+  })
+})

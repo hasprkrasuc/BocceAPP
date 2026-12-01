@@ -190,6 +190,31 @@ export function preveriSteviloEkip(stEkip: number): string | null {
 }
 
 /**
+ * Preveri ročno vpisane žrebne številke — žreb z listki, opravljen na kraju
+ * tekmovanja. Vsaka ekipa mora imeti celo število od 1 do N in vsako
+ * številko natanko ena ekipa; sicer bi razpored koga izpustil ali podvojil.
+ *
+ * `stevilke` so v vrstnem redu ekip, `null` pomeni, da številka še ni vpisana.
+ * Vrne besedilo napake ali `null`, če je vnos popoln.
+ */
+export function preveriRocniZreb(stevilke: Array<number | null | undefined>): string | null {
+  const n = stevilke.length
+  const manjka = stevilke.filter(s => s == null).length
+  if (manjka > 0) {
+    return manjka === n
+      ? `Vpiši žrebne številke (1–${n}).`
+      : `Vpiši žrebno številko vsem ekipam — manjka še ${manjka} od ${n}.`
+  }
+  const videne = new Set<number>()
+  for (const s of stevilke as number[]) {
+    if (!Number.isInteger(s) || s < 1 || s > n) return `Žrebne številke so od 1 do ${n} (vpisano ${s}).`
+    if (videne.has(s)) return `Številka ${s} je vpisana dvakrat.`
+    videne.add(s)
+  }
+  return null
+}
+
+/**
  * Enokrožni Bergerjev razpored za 3–5 ekip.
  *
  * Številke tekem gredo po krogih (1. krog: tekmi 1 in 2 …), zato je iz
