@@ -421,8 +421,10 @@ export function TournamentDetail() {
   }
 
   async function handleSaveScore(match: Match, scoreA: number, scoreB: number) {
-    const winnerId = scoreA > scoreB ? match.team_a_id : match.team_b_id
-    const loserId  = scoreA > scoreB ? match.team_b_id : match.team_a_id
+    // Remi (le pri vsak z vsakim, glej ScoreModal) nima zmagovalca. Lestvica
+    // vsak z vsakim šteje po izidu, ne po winner_id; izločilni del in rang
+    // lestvica berejo winner_id le pri izločilnih tekmah, kjer remija ni.
+    const winnerId = scoreA === scoreB ? null : scoreA > scoreB ? match.team_a_id : match.team_b_id
 
     const { error } = await supabase.from('matches').update({
       score_a: scoreA, score_b: scoreB, winner_id: winnerId, status: 'completed', played_at: new Date().toISOString(),
@@ -781,6 +783,7 @@ export function TournamentDetail() {
           <ScoreModal
             match={scoreMatch}
             discipline={tournament.discipline_type}
+            dovoliRemi={tournament.format === 'round_robin'}
             onSave={handleSaveScore}
             onClose={() => setScoreMatch(null)}
           />

@@ -28,6 +28,13 @@ describe('javna stran', () => {
     expect(telo).toMatch(/format !== 'round_robin'\)\s*await propagateGroup\(/)
   })
 
+  test('remi je dovoljen samo pri vsak z vsakim in nima zmagovalca', () => {
+    // Kot v državni ligi je remi 1 točka. Drugod (skupine, izločilni boji)
+    // tekma potrebuje zmagovalca za napredovanje.
+    expect(stran).toMatch(/dovoliRemi=\{tournament\.format === 'round_robin'\}/)
+    expect(stran).toMatch(/const winnerId = scoreA === scoreB \? null :/)
+  })
+
   test('izide vpisuje tudi vodja tekmovanja, ne le admin', () => {
     expect(stran).toMatch(/canScore=\{smeVpisovatiVsakZVsakim\}/)
     expect(stran).toMatch(/const smeVpisovatiVsakZVsakim = smeVpisovatiIzbijanje/)
