@@ -196,8 +196,9 @@ describe('meja rezultata pozna disciplino', () => {
     const koda = brezKomentarjev(vir)
     // Ne zadošča, da je `preveriRezultat` omenjen — pomemben je tretji
     // argument. `preveriRezultat(a, b, 'dvojka')` bi spet omejil vse na 13.
+    // Četrti argument (dovoliRemi, le pri vsak z vsakim) je neobvezen.
     expect(koda, 'preveriRezultat mora dobiti lastnost `discipline`, ne zabite discipline')
-      .toMatch(/preveriRezultat\s*\(\s*a\s*,\s*b\s*,\s*discipline\s*\)/)
+      .toMatch(/preveriRezultat\s*\(\s*a\s*,\s*b\s*,\s*discipline\s*(,\s*dovoliRemi\s*)?\)/)
     expect(koda, 'najvisjiRezultat mora dobiti lastnost `discipline`')
       .toMatch(/najvisjiRezultat\s*\(\s*discipline\s*\)/)
   })

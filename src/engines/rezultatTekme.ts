@@ -81,20 +81,24 @@ export function seIgraNaTrinajst(discipline: string | null | undefined): boolean
 /**
  * Preveri vnos rezultata. Vrne besedilo napake ali `null`, če je vnos v redu.
  *
- * Izenačenje ostaja prepovedano tudi pri točkovnih disciplinah: skupinske
- * napredovalce določa ZMAGOVALEC določene tekme (`GROUP_QUALIFIERS`), zato
- * tekma brez zmagovalca pajka ne bi napolnila. Neodločeno se razreši na
- * igrišču, ne v obrazcu.
+ * Izenačenje je privzeto prepovedano tudi pri točkovnih disciplinah:
+ * skupinske napredovalce določa ZMAGOVALEC določene tekme
+ * (`GROUP_QUALIFIERS`), izločilni boji pa ga potrebujejo za naslednji krog,
+ * zato tekma brez zmagovalca pajka ne bi napolnila.
+ *
+ * Izjema je sistem vsak z vsakim (`dovoliRemi`): tam napredovanja ni, remi pa
+ * je kot v državni ligi vreden 1 točko (lastnik, 6. 12. 2026).
  */
 export function preveriRezultat(
   a: number,
   b: number,
   discipline: string | null | undefined,
+  dovoliRemi = false,
 ): string | null {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return 'Vnesi veljavni rezultat'
   if (!Number.isInteger(a) || !Number.isInteger(b)) return 'Rezultat mora biti celo število'
   if (a < 0 || b < 0) return 'Rezultat ne more biti negativen'
-  if (a === b) return 'Izenačen rezultat ni dovoljen v bocce'
+  if (a === b && !dovoliRemi) return 'Izenačen rezultat ni dovoljen v bocce'
 
   const najvec = najvisjiRezultat(discipline)
   if (a > najvec || b > najvec) {

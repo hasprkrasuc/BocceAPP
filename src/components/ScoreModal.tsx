@@ -11,11 +11,16 @@ interface Props {
    * brez te meje. Pravilo je v `engines/rezultatTekme`.
    */
   discipline?: string | null
+  /**
+   * Ali je izenačen izid dovoljen — samo pri sistemu vsak z vsakim, kjer je
+   * remi kot v državni ligi vreden 1 točko. Drugod tekma potrebuje zmagovalca.
+   */
+  dovoliRemi?: boolean
   onSave: (match: Match, scoreA: number, scoreB: number) => Promise<void>
   onClose: () => void
 }
 
-export default function ScoreModal({ match, discipline, onSave, onClose }: Props) {
+export default function ScoreModal({ match, discipline, dovoliRemi = false, onSave, onClose }: Props) {
   const [scoreA, setScoreA] = useState<string>(match.score_a?.toString() ?? '')
   const [scoreB, setScoreB] = useState<string>(match.score_b?.toString() ?? '')
   const [error, setError] = useState('')
@@ -28,7 +33,7 @@ export default function ScoreModal({ match, discipline, onSave, onClose }: Props
   async function handleSave() {
     const a = parseInt(scoreA)
     const b = parseInt(scoreB)
-    const napaka = preveriRezultat(a, b, discipline)
+    const napaka = preveriRezultat(a, b, discipline, dovoliRemi)
     if (napaka) { setError(napaka); return }
     setError('')
     setSaving(true)
@@ -45,7 +50,7 @@ export default function ScoreModal({ match, discipline, onSave, onClose }: Props
     <div style={{ minHeight: 300 }} className="flex items-center justify-center bg-black/40">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm mx-4 overflow-hidden">
         <div className="bg-bocce-green px-5 py-4">
-          <h2 className="text-white font-semibold">{match.winner_id ? 'Popravi rezultat' : 'Vnesi rezultat'}</h2>
+          <h2 className="text-white font-semibold">{match.score_a != null && match.score_b != null ? 'Popravi rezultat' : 'Vnesi rezultat'}</h2>
           <p className="text-green-200 text-sm">Tekma {match.match_number}</p>
         </div>
 

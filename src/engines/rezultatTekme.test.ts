@@ -90,6 +90,19 @@ describe('preveriRezultat — skupna pravila', () => {
     expect(preveriRezultat(0, 0, null)).toMatch(/Izenačen/)
   })
 
+  it('pri sistemu vsak z vsakim je remi dovoljen', () => {
+    // Kot v državni ligi: remi je 1 točka (engines/roundRobin).
+    expect(preveriRezultat(9, 9, 'dvojka', true)).toBeNull()
+    expect(preveriRezultat(19, 19, 'krog', true)).toBeNull()
+    expect(preveriRezultat(0, 0, null, true)).toBeNull()
+  })
+
+  it('dovoljen remi ne izklopi drugih preverb', () => {
+    expect(preveriRezultat(14, 14, 'dvojka', true)).toMatch(/13 točk/)
+    expect(preveriRezultat(-1, -1, 'krog', true)).toMatch(/negativen/)
+    expect(preveriRezultat(NaN, 3, 'krog', true)).toMatch(/veljavni/)
+  })
+
   it('zavrne negativen in neveljaven vnos', () => {
     expect(preveriRezultat(-1, 5, 'krog')).toMatch(/negativen/)
     expect(preveriRezultat(NaN, 5, 'krog')).toMatch(/veljavni/)
