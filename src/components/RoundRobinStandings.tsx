@@ -91,7 +91,7 @@ export default function RoundRobinStandings({ matches, registrations, canScore, 
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <div className="bg-bocce-green px-4 py-3">
           <h3 className="text-white font-semibold">Lestvica</h3>
-          <p className="text-green-200 text-xs">Vsak z vsakim — zmaga 2 točki, poraz 0</p>
+          <p className="text-green-200 text-xs">Vsak z vsakim — zmaga 2 točki, neodločen rezultat 1 točka, poraz 0 točk</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
