@@ -1,4 +1,4 @@
-import { useEffect, useState, FormEvent } from 'react'
+import { useEffect, useMemo, useState, FormEvent } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { supabase } from '../../supabase'
 import { GROUP_TEMPLATES, teamDisplayName, suggestGroupDistribution, stageLabel, seededPotDraw } from '../../engines/tournament'
@@ -13,7 +13,8 @@ import { pripravljenostIzlocilnih, kljucMesta } from '../../engines/izlocilniNac
 import type { Tournament, TournamentRegistration, TournamentGroup, GroupTeam, GroupDistribution, UserProfile, GuestPlayer, MatchStage } from '../../types'
 import { drawKnockout, insertKnockoutBracket } from '../../lib/knockoutDraw'
 import { pairsFromSeededTeams, preRoundFirstRoundPairs, crossPairs, KO_STAGE_ORDER } from '../../engines/knockout'
-import { computeRangLestvica, type RangCategory } from '../../lib/rangLestvica'
+import { computeRangLestvica } from '../../lib/rangLestvica'
+import { rangPoIgralcu, spoliIgralcev, PRAZEN_RANG, type RangPoKategorijah } from '../../engines/rangNosilci'
 import { birthYearOf, youthLevel } from '../../engines/doubleRegistration'
 import { loadTournamentPlayers, PRIJAVA_SELECT } from '../../lib/tournamentPlayers'
 import IzbijanjeTabela, {
@@ -37,10 +38,6 @@ const PARI: Oblike = ['par', 'para', 'pari', 'parov']
 const TEKMOVALCI: Oblike = ['tekmovalec', 'tekmovalca', 'tekmovalci', 'tekmovalcev']
 /** Tožilnik: »pobriše 3 že vpisane izide«. */
 const VPISANI_IZIDI: Oblike = ['že vpisan izid', 'že vpisana izida', 'že vpisane izide', 'že vpisanih izidov']
-
-function toRangCat(cat: string): RangCategory | null {
-  return cat === 'men' || cat === 'women' || cat === 'u18' ? cat : null
-}
 
 /** Najstarejši dovoljen letnik za mladinske serije/turnirje (letnik 2008 ali mlajši). */
 const YOUTH_MIN_BIRTH_YEAR = 2008
@@ -226,9 +223,19 @@ export default function TournamentEdit() {
   // Žreb skupin: naključni ali nosilni po rang lestvici (bobni). Privzeto nosilni
   // pri državnih prvenstvih, naključni pri navadnih turnirjih.
   const [drawMethod, setDrawMethod] = useState<'random' | 'seeded'>('random')
-  // Rang točke po igralcu (playerId → rang) za nosilni žreb; null = še ni naloženo.
-  const [rangByPlayer, setRangByPlayer] = useState<Record<string, number> | null>(null)
+  // Rang lestvica po kategorijah (naloži se enkrat); null = še ni naloženo.
+  const [rangLestvica, setRangLestvica] = useState<RangPoKategorijah | null>(null)
   const [rangLoading, setRangLoading] = useState(false)
+  // Rang točke po igralcu (playerId → rang) za nosilni žreb; null = še ni naloženo.
+  // IZPELJANO iz lestvice in prijav, ne shranjeno: pri Mix prvenstvu točke
+  // izbere spol igralca (engines/rangNosilci), zato mora vrednost slediti
+  // prijavam — nova potrjena prijava po prvem obisku zavihka sicer ne bi
+  // dobila točk in bi tiho obstala z nosilno vrednostjo 0.
+  const rangByPlayer = useMemo(
+    () => rangLestvica
+      ? rangPoIgralcu(tournament?.category, rangLestvica, spoliIgralcev(registrations))
+      : null,
+    [rangLestvica, tournament?.category, registrations])
 
   // Swap teams between groups
   const [swapSourceId, setSwapSourceId] = useState<string | null>(null)
@@ -285,17 +292,13 @@ export default function TournamentEdit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, drawMethod])
 
-  /** Naloži rang lestvico za kategorijo turnirja → mapa playerId → rang točke. */
+  /** Naloži rang lestvico; točke igralcev tega turnirja izpelje `rangByPlayer`. */
   async function ensureRang() {
     setRangLoading(true)
     try {
-      const rang = await computeRangLestvica()
-      const cat = tournament ? toRangCat(tournament.category) : null
-      const rp: Record<string, number> = {}
-      if (cat) for (const row of rang.byCategory[cat]) rp[row.playerId] = row.rang
-      setRangByPlayer(rp)
+      setRangLestvica((await computeRangLestvica()).byCategory)
     } catch {
-      setRangByPlayer({})
+      setRangLestvica(PRAZEN_RANG)
     }
     setRangLoading(false)
   }
@@ -719,11 +722,9 @@ export default function TournamentEdit() {
         // Če rang še ni naložen, ga naloži zdaj (npr. hiter klik pred učinkom).
         let rp = rangByPlayer
         if (rp === null) {
-          const rang = await computeRangLestvica()
-          const cat = tournament ? toRangCat(tournament.category) : null
-          rp = {}
-          if (cat) for (const row of rang.byCategory[cat]) rp[row.playerId] = row.rang
-          setRangByPlayer(rp)
+          const lestvica = (await computeRangLestvica()).byCategory
+          setRangLestvica(lestvica)
+          rp = rangPoIgralcu(tournament?.category, lestvica, spoliIgralcev(registrations))
         }
         // Isto pravilo kot `teamSeed` — seštevek je bil prej zapisan dvakrat in
         // nobeden ni vprašal discipline.
@@ -956,9 +957,7 @@ export default function TournamentEdit() {
     setDrawLoading(true); setMessage('')
     try {
       const rang = await computeRangLestvica()
-      const cat = tournament ? toRangCat(tournament.category) : null
-      const rangPoints: Record<string, number> = {}
-      if (cat) for (const row of rang.byCategory[cat]) rangPoints[row.playerId] = row.rang
+      const rangPoints = rangPoIgralcu(tournament?.category, rang.byCategory, spoliIgralcev(registrations))
       const regs = confirmed.map(r => ({ id: r.id, player1_id: r.player1_id, player2_id: r.player2_id }))
       const res = await drawKnockout(id!, regs, rangPoints, {
         thirdPlace: koThirdPlace,
@@ -2013,6 +2012,7 @@ export default function TournamentEdit() {
               <p className="text-xs text-gray-500 mb-3">
                 Nosilna vrednost = {isPair ? 'vsota rang točk para' : 'rang točke igralca'}. Bobnov je {dist.groups5 > 0 ? 5 : dist.groups4 > 0 ? 4 : 3}
                 {' '}(največ ekip v skupini). Za tuje/neuvrščene igralce (⚠) vpiši rang točke; vrednost se shrani in prepiše izračun.
+                {tournament.category === 'mixed' && ' Pri Mix prvenstvu štejejo točke moškega iz lestvice Moški, točke ženske iz lestvice Ženske (po spolu v profilu).'}
               </p>
               {(() => {
                 // Bobni: velikosti skupin urejene 5→4→3; meje bobnov kumulativno po nivojih.
@@ -2034,7 +2034,7 @@ export default function TournamentEdit() {
                         <span className="w-6 text-xs text-gray-400 text-right">{i + 1}.</span>
                         <span className="w-14 text-[10px] px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 text-center flex-shrink-0">Boben {potOf(i)}</span>
                         <span className="flex-1 min-w-0 truncate text-gray-700">
-                          {teamDisplayName(r)}{s.needsManual && !s.manual && <span className="ml-1 text-amber-500" title="Tuji/neuvrščen igralec — vpiši rang">⚠</span>}
+                          {teamDisplayName(r)}{s.needsManual && !s.manual && <span className="ml-1 text-amber-500" title={tournament.category === 'mixed' ? 'Tuji/neuvrščen igralec ali brez vpisanega spola — vpiši rang' : 'Tuji/neuvrščen igralec — vpiši rang'}>⚠</span>}
                         </span>
                         <input
                           type="number" step="any"

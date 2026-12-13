@@ -17,16 +17,13 @@ import { GROUP_TEMPLATES, teamDisplayName, suggestGroupDistribution } from '../.
 import {
   nacrtZivegaZreba, prosteSkupine, prostaMesta, type ZrebDodelitev,
 } from '../../engines/zivZreb'
-import { computeRangLestvica, type RangCategory } from '../../lib/rangLestvica'
+import { computeRangLestvica } from '../../lib/rangLestvica'
+import { rangPoIgralcu, spoliIgralcev } from '../../engines/rangNosilci'
 import {
   jeParnoTekmovanje, nosilnaVrednost as nosilnaVrednostMotor,
 } from '../../engines/tournamentPlacement'
 import { PRIJAVA_SELECT } from '../../lib/tournamentPlayers'
 import type { Tournament, TournamentRegistration } from '../../types'
-
-function toRangCat(cat: string): RangCategory | null {
-  return cat === 'men' || cat === 'women' || cat === 'u18' ? cat : null
-}
 
 const crkaSkupine = (i: number) => String.fromCharCode(65 + i)
 const nakljucni = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)]
@@ -68,10 +65,9 @@ export default function ZivZreb() {
       setObstojeceSkupine(count ?? 0)
 
       const rang = await computeRangLestvica()
-      const cat = t ? toRangCat((t as Tournament).category) : null
-      const rp: Record<string, number> = {}
-      if (cat) for (const row of rang.byCategory[cat]) rp[row.playerId] = row.rang
-      setRangByPlayer(rp)
+      setRangByPlayer(rangPoIgralcu(
+        (t as Tournament | null)?.category, rang.byCategory,
+        spoliIgralcev((r ?? []) as unknown as TournamentRegistration[])))
     } catch (err) {
       setNapaka(err instanceof Error ? err.message : String(err))
     } finally {
