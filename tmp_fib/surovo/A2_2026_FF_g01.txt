@@ -1,0 +1,39 @@
+VIR: https://www.federbocce.it/volo/calendari/campionati-di-serie/fibcampionato/2026%7C307408%7CVolo%7C1.html
+NASLOV: Volo: Campionato di Serie A2 - Volo Final Four (2025/2026)
+ZAJETO: 2026-12-13
+
+Data
+Casa
+Trasferta
+Tipo
+Ris.
+28 Marzo 2026
+ASD BOCCIOFILA PASCH
+A.S.D.  G.P.C. LA BOCCIA CARCARE
+14 - 0
+29 Marzo 2026
+ASD BOCCIOFILA PASCH
+VELOCE CLUB
+-
+28 Marzo 2026
+VELOCE CLUB
+VILLARASPA
+12 - 12
+SITO UFFICIALE FIB
+Federazione Italiana Bocce
+Via del Pianeta Mercurio, 70 - 72, 00144 Roma
+P.IVA 00855871000
+Mappa del sito
+Feed Rss
+Federazione trasparente
+Web Mail
+Internazionale
+Privacy Policy
+Cookie policy
+Nuovo WSM
+jQuery(function($){ initTooltips(); $("body").on("subform-row-add", initTooltips); function initTooltips (event, container) { container = container || document;$(container).find(".hasTooltip").tooltip({"html": true,"container": "body"});} });
+
+PDF REFERTI (nedosegljivi iz tega okolja):
+https://files.federbocce.it/filegare/2432604708.pdf
+https://files.federbocce.it/filegare/2432604908.pdf
+https://files.federbocce.it/filegare/2432604808.pdf

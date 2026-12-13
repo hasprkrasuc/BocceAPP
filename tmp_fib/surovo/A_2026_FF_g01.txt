@@ -1,0 +1,39 @@
+VIR: https://www.federbocce.it/volo/calendari/campionati-di-serie/fibcampionato/2026%7C316208%7CVolo%7C1.html
+NASLOV: Volo: Campionato Italiano di Società Serie A - Volo Final Four (2025/2026)
+ZAJETO: 2026-12-13
+
+Data
+Casa
+Trasferta
+Tipo
+Ris.
+02 Maggio 2026
+BRB IVREA ASD
+Crc Gaglianico
+12 - 4
+03 Maggio 2026
+BRB IVREA ASD
+LA PEROSINA BOULENCIEL ASD
+13 - 11
+02 Maggio 2026
+LA PEROSINA BOULENCIEL ASD
+A. B. CHIAVARESE-ASD
+13 - 11
+SITO UFFICIALE FIB
+Federazione Italiana Bocce
+Via del Pianeta Mercurio, 70 - 72, 00144 Roma
+P.IVA 00855871000
+Mappa del sito
+Feed Rss
+Federazione trasparente
+Web Mail
+Internazionale
+Privacy Policy
+Cookie policy
+Nuovo WSM
+jQuery(function($){ initTooltips(); $("body").on("subform-row-add", initTooltips); function initTooltips (event, container) { container = container || document;$(container).find(".hasTooltip").tooltip({"html": true,"container": "body"});} });
+
+PDF REFERTI (nedosegljivi iz tega okolja):
+https://files.federbocce.it/filegare/2432730508.pdf
+https://files.federbocce.it/filegare/2432730708.pdf
+https://files.federbocce.it/filegare/2432730608.pdf
