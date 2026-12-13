@@ -14,7 +14,9 @@ import type { Tournament, TournamentRegistration, TournamentGroup, GroupTeam, Gr
 import { drawKnockout, insertKnockoutBracket } from '../../lib/knockoutDraw'
 import { pairsFromSeededTeams, preRoundFirstRoundPairs, crossPairs, KO_STAGE_ORDER } from '../../engines/knockout'
 import { computeRangLestvica } from '../../lib/rangLestvica'
-import { rangPoIgralcu, spoliIgralcev, PRAZEN_RANG, type RangPoKategorijah } from '../../engines/rangNosilci'
+import {
+  rangPoIgralcu, spoliIgralcev, potrebujeRocnoNosilnoVrednost, PRAZEN_RANG, type RangPoKategorijah,
+} from '../../engines/rangNosilci'
 import { birthYearOf, youthLevel } from '../../engines/doubleRegistration'
 import { loadTournamentPlayers, PRIJAVA_SELECT } from '../../lib/tournamentPlayers'
 import IzbijanjeTabela, {
@@ -310,11 +312,10 @@ export default function TournamentEdit() {
     const rp = rangByPlayer ?? {}
     const p1 = r.player1_id ? (rp[r.player1_id] ?? 0) : 0
     const p2 = r.player2_id ? (rp[r.player2_id] ?? 0) : 0
-    // Slot potrebuje ročno vrednost, če na njem ni registriranega igralca z rangom
-    // (gost/tuji ali registriran brez rang točk).
-    const slotUnranked = (id: string | null) => !id || (rp[id] ?? 0) === 0
+    // Ročna vrednost je potrebna, če kateri igralec nima rang točk (gost/tuji,
+    // registriran brez točk, pri Mix tudi brez vpisanega spola).
     const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
-    const needsManual = slotUnranked(r.player1_id) || (jePar && slotUnranked(r.player2_id))
+    const needsManual = potrebujeRocnoNosilnoVrednost(r, rp, jePar)
     return { value: nosilnaVrednost(p1, p2, jePar), manual: false, needsManual }
   }
 

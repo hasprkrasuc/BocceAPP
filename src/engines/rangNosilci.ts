@@ -68,6 +68,25 @@ export function spoliIgralcev(prijave: readonly PrijavaSSpolom[]): Map<string, s
 }
 
 /**
+ * Ali par potrebuje ročno nosilno vrednost: nima je (`seed_points`), rang točk
+ * pa nima kateri koli igralec para (pri posamezniku samo prvi). To je tudi
+ * par z delnimi točkami: če ima eden 40, drugi nič, je vsota 40 in par stoji
+ * prenizko, ne da bi bil kje videti prazen. Isto pravilo mora veljati v
+ * administraciji in v žrebu v živo — tam so ga imeli različno (administracija
+ * po igralcu, žreb v živo le pri vsoti 0), zato delno uvrščen par v živo ni bil
+ * označen.
+ */
+export function potrebujeRocnoNosilnoVrednost(
+  prijava: { seed_points?: number | null; player1_id: string | null; player2_id: string | null },
+  rp: Readonly<Record<string, number>>,
+  jePar: boolean,
+): boolean {
+  if (prijava.seed_points != null) return false
+  const brezTock = (id: string | null) => !id || (rp[id] ?? 0) === 0
+  return brezTock(prijava.player1_id) || (jePar && brezTock(prijava.player2_id))
+}
+
+/**
  * Rang točke igralcev za nosilni žreb prvenstva: id igralca → rang.
  *
  * - kategorija z lastno rang lestvico (moški, ženske, U18, U18 ženske, U14):

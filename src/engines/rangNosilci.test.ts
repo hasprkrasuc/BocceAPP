@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest'
 import {
   RANG_KATEGORIJE, PRAZEN_RANG, rangKategorijaPrvenstva, kategorijaPoSpolu,
-  spoliIgralcev, rangPoIgralcu, type RangPoKategorijah,
+  spoliIgralcev, rangPoIgralcu, potrebujeRocnoNosilnoVrednost, type RangPoKategorijah,
 } from './rangNosilci'
 import { nosilnaVrednost } from './tournamentPlacement'
 
@@ -107,6 +107,39 @@ describe('rangPoIgralcu — MIX dvojice', () => {
   test('Mix ne bere drugih lestvic (U18, U14)', () => {
     const z = lestvica({ u18: [{ playerId: 'u1', rang: 20 }], u14: [{ playerId: 'k1', rang: 5 }] })
     expect(rangPoIgralcu('mixed', z, new Map([['u1', 'M'], ['k1', 'Ž']]))).toEqual({})
+  })
+})
+
+describe('potrebujeRocnoNosilnoVrednost', () => {
+  const rp = { a: 40, b: 30, c: 0 }
+  const par = (p1: string | null, p2: string | null, seed?: number | null) =>
+    ({ player1_id: p1, player2_id: p2, seed_points: seed })
+
+  test('oba igralca imata točke: ročna vrednost ni potrebna', () => {
+    expect(potrebujeRocnoNosilnoVrednost(par('a', 'b'), rp, true)).toBe(false)
+  })
+
+  test('par z DELNIMI točkami je označen (vsota ni 0, a par stoji prenizko)', () => {
+    // Žreb v živo je prej opozoril samo pri vsoti 0.
+    expect(potrebujeRocnoNosilnoVrednost(par('a', 'c'), rp, true)).toBe(true)
+    expect(potrebujeRocnoNosilnoVrednost(par('a', 'neznan'), rp, true)).toBe(true)
+  })
+
+  test('gost (brez id-ja) in igralec z 0 točkami štejeta kot brez točk', () => {
+    expect(potrebujeRocnoNosilnoVrednost(par('a', null), rp, true)).toBe(true)
+    expect(potrebujeRocnoNosilnoVrednost(par(null, 'b'), rp, true)).toBe(true)
+    expect(potrebujeRocnoNosilnoVrednost(par('c', 'c'), rp, true)).toBe(true)
+  })
+
+  test('ročno vpisana nosilna vrednost opozorilo odpravi', () => {
+    expect(potrebujeRocnoNosilnoVrednost(par('a', 'c', 55), rp, true)).toBe(false)
+    expect(potrebujeRocnoNosilnoVrednost(par('c', null, 0), rp, true)).toBe(false) // 0 je vrednost, ne odsotnost
+  })
+
+  test('posameznik: drugo mesto ne šteje', () => {
+    expect(potrebujeRocnoNosilnoVrednost(par('a', 'c'), rp, false)).toBe(false)
+    expect(potrebujeRocnoNosilnoVrednost(par('a', null), rp, false)).toBe(false)
+    expect(potrebujeRocnoNosilnoVrednost(par('c', 'a'), rp, false)).toBe(true)
   })
 })
 

@@ -38,6 +38,15 @@ describe('zasloni žreba', () => {
     expect((urejanje.match(/rangPoIgralcu\(/g) ?? []).length).toBeGreaterThanOrEqual(3)
   })
 
+  test('žreb v živo opozori na delno uvrščene pare enako kot administracija', () => {
+    // Pas je štel samo pare z vsoto 0; par, v katerem ima točke le en igralec
+    // (pri Mix npr. brez vpisanega spola), je obstal nižje, ne da bi ga kdo opazil.
+    expect(zivZreb).toMatch(/potrebujeRocnoNosilnoVrednost\(/)
+    expect(zivZreb, 'pas spet šteje le pare z vsoto 0').not.toMatch(/nosilnaVrednost\(r\) === 0/)
+    expect(urejanje, 'administracija ima spet svoje pravilo ⚠').toMatch(/potrebujeRocnoNosilnoVrednost\(r, rp, jePar\)/)
+    expect(urejanje).not.toMatch(/slotUnranked/)
+  })
+
   test('rang točke sledijo prijavam, niso enkratna shramba', () => {
     // Pri Mix točke izbere spol igralca. Shranjena mapa, izračunana ob prvem
     // obisku zavihka, bi novi potrjeni prijavi pustila vrednost 0.
