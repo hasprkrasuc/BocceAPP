@@ -32,6 +32,9 @@ import { veljavneIzdaje } from '../engines/dpSerije'
 import { steVRangSistem, FORMATI_BREZ_RANGA } from '../engines/rangSistem'
 import { tournamentPlayerPoints } from '../engines/tournamentPlacement'
 import {
+  RANG_KATEGORIJE, rangKategorijaPrvenstva, kategorijaPoSpolu, type RangKategorija,
+} from '../engines/rangNosilci'
+import {
   koncnaUvrstitevLige, tockeUvrstitveSuperLiga, tockeUvrstitvePokal, tockeEkipeIgralcem,
   steUvrstitveEkip,
 } from '../engines/ekipneUvrstitve'
@@ -50,23 +53,17 @@ export const TIER_LABELS: Record<string, string> = {
 }
 
 /** Kategorije rang lestvic. */
-export type RangCategory = 'men' | 'women' | 'u18' | 'u18_women' | 'u14'
-export const RANG_CATEGORIES: RangCategory[] = ['men', 'women', 'u18', 'u18_women', 'u14']
+// Seznam kategorij je v engines/rangNosilci: isti seznam in ista preslikava
+// kategorije prvenstva morata veljati tudi v nosilnem žrebu, sicer žreb
+// kategorijo, ki jo lestvica pozna, spet vidi kot »nič« (Mix, mladinke, U14).
+export type RangCategory = RangKategorija
+export const RANG_CATEGORIES: RangCategory[] = [...RANG_KATEGORIJE]
 export const RANG_CATEGORY_LABELS: Record<RangCategory, string> = {
   men: 'Moški', women: 'Ženske', u18: 'Mladinci', u18_women: 'Mladinke', u14: 'U14',
 }
 
 /** Preslika kategorijo sezone/prvenstva na rang kategorijo (ali null, če ne sodi v eno od kategorij). */
-function toRangCategory(cat: string | null | undefined): RangCategory | null {
-  switch (cat) {
-    case 'men': return 'men'
-    case 'women': return 'women'
-    case 'u18': return 'u18'
-    case 'u18_women': return 'u18_women'
-    case 'u14': return 'u14'
-    default: return null
-  }
-}
+const toRangCategory = rangKategorijaPrvenstva
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -459,7 +456,7 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
           pids.filter(id => UUID_RE.test(id)), 'id, gender')
         genderCat = pid => {
           const g = spoli[pid]?.gender
-          return g === 'Ž' ? 'women' : g ? 'men' : null
+          return kategorijaPoSpolu(g)
         }
       } else {
         genderCat = () => champCat

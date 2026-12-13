@@ -17,16 +17,13 @@ import { GROUP_TEMPLATES, teamDisplayName, suggestGroupDistribution } from '../.
 import {
   nacrtZivegaZreba, prosteSkupine, prostaMesta, type ZrebDodelitev,
 } from '../../engines/zivZreb'
-import { computeRangLestvica, type RangCategory } from '../../lib/rangLestvica'
+import { computeRangLestvica } from '../../lib/rangLestvica'
+import { rangPoIgralcu, spoliIgralcev, potrebujeRocnoNosilnoVrednost } from '../../engines/rangNosilci'
 import {
   jeParnoTekmovanje, nosilnaVrednost as nosilnaVrednostMotor,
 } from '../../engines/tournamentPlacement'
 import { PRIJAVA_SELECT } from '../../lib/tournamentPlayers'
 import type { Tournament, TournamentRegistration } from '../../types'
-
-function toRangCat(cat: string): RangCategory | null {
-  return cat === 'men' || cat === 'women' || cat === 'u18' ? cat : null
-}
 
 const crkaSkupine = (i: number) => String.fromCharCode(65 + i)
 const nakljucni = <T,>(a: T[]): T => a[Math.floor(Math.random() * a.length)]
@@ -68,10 +65,9 @@ export default function ZivZreb() {
       setObstojeceSkupine(count ?? 0)
 
       const rang = await computeRangLestvica()
-      const cat = t ? toRangCat((t as Tournament).category) : null
-      const rp: Record<string, number> = {}
-      if (cat) for (const row of rang.byCategory[cat]) rp[row.playerId] = row.rang
-      setRangByPlayer(rp)
+      setRangByPlayer(rangPoIgralcu(
+        (t as Tournament | null)?.category, rang.byCategory,
+        spoliIgralcev((r ?? []) as unknown as TournamentRegistration[])))
     } catch (err) {
       setNapaka(err instanceof Error ? err.message : String(err))
     } finally {
@@ -253,7 +249,11 @@ export default function ZivZreb() {
     dist.groups4 > 0 ? `${dist.groups4}×4` : '',
     dist.groups3 > 0 ? `${dist.groups3}×3` : '',
   ].filter(Boolean).join(' + ')
-  const brezRanga = nacrt ? prijave.filter(r => nosilnaVrednost(r) === 0).length : 0
+  // Isto pravilo kot ⚠ v administraciji: tudi par, ki ima točke samo en igralec.
+  const jePar = jeParnoTekmovanje(tournament?.format, tournament?.discipline_type)
+  const brezRanga = nacrt
+    ? prijave.filter(r => potrebujeRocnoNosilnoVrednost(r, rangByPlayer ?? {}, jePar)).length
+    : 0
   const parNaVrsti = naVrsti ? poId.get(naVrsti) : null
 
   return (
@@ -276,8 +276,10 @@ export default function ZivZreb() {
       )}
       {brezRanga > 0 && (
         <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-xs text-blue-700 mb-4">
-          {brezRanga} parov je brez rang točk — ti so na dnu zadnjega bobna. Ročne nosilne
-          vrednosti (tuji/neuvrščeni igralci) nastaviš v administraciji turnirja, zavihek Izločilni žreb.
+          {brezRanga} parov ima igralca brez rang točk (tuji/neuvrščen
+          {tournament?.category === 'mixed' ? ' ali brez vpisanega spola v profilu' : ''}) — njihova nosilna
+          vrednost je prenizka, zato so uvrščeni v nižji boben. Ročne nosilne vrednosti nastaviš v
+          administraciji turnirja, zavihek Žreb skupin (Nosilci po rang lestvici).
         </div>
       )}
       {sporocilo && (
