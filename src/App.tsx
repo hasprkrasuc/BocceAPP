@@ -49,6 +49,7 @@ const SeriesAdmin = lazy(() => import('./pages/admin/SeriesAdmin'))
 const SeriesEdit = lazy(() => import('./pages/admin/SeriesEdit'))
 const PlayerImport = lazy(() => import('./pages/admin/PlayerImport'))
 const GuestAdmin = lazy(() => import('./pages/admin/GuestAdmin'))
+const RangTocke = lazy(() => import('./pages/admin/RangTocke'))
 
 const queryClient = new QueryClient()
 
@@ -160,6 +161,7 @@ export default function App() {
               <Route path="/admin/klubi" element={<AdminRoute><ClubAdmin /></AdminRoute>} />
               <Route path="/admin/uporabniki" element={<AdminRoute><UserAdmin /></AdminRoute>} />
               <Route path="/admin/gosti" element={<AdminRoute><GuestAdmin /></AdminRoute>} />
+              <Route path="/admin/rang-tocke" element={<AdminRoute><RangTocke /></AdminRoute>} />
               <Route path="/admin/dvojna-registracija" element={<AdminRoute><DoubleRegAdmin /></AdminRoute>} />
               <Route path="/admin/serije" element={<AdminRoute><SeriesAdmin /></AdminRoute>} />
               <Route path="/admin/serija/:id" element={<AdminRoute><SeriesEdit /></AdminRoute>} />
