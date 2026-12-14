@@ -58,6 +58,13 @@ export default function AdminDashboard() {
       desc: 'Uredi imena tujih / neregistriranih igralcev (gostov)',
       color: 'border-cyan-300 hover:bg-cyan-50',
     },
+    {
+      to: '/admin/rang-tocke',
+      icon: '🌐',
+      title: 'Mednarodne rang točke',
+      desc: 'Vpis točk za svetovna prvenstva in tuje lige (Serie A, hrvaška liga …)',
+      color: 'border-emerald-300 hover:bg-emerald-50',
+    },
     ...(isSuperAdmin ? [{
       to: '/admin/uporabniki',
       icon: '👤',
