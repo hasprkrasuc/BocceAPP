@@ -20,7 +20,10 @@
  * Uvrstitev ekipe (Super liga in Pokal BZS): vsak igralec ekipe dobi točke po
  * končnem mestu — Super liga 16/10/7/7, pokal polovico. Ročno vnesena
  * uvrstitev (`league_teams.final_rank`) prepiše izračunano.
- * Skupni rang = ligaRang + dpPts + uvrstitevPts
+ * Zunanje točke: priznani nastopi zunaj domačih tekmovanj (npr. Serie A),
+ * vpisani v `rang_zunanje_tocke`; štejejo, dokler je njihov sidrni datum v
+ * oknu (engines/rangZunanje.ts).
+ * Skupni rang = ligaRang + dpPts + uvrstitevPts + zunanjePts
  */
 
 import { supabase } from '../supabase'
@@ -30,6 +33,7 @@ import { calculateStandings } from '../engines/league'
 import { koncneUvrstitvePokala, imaTekmoZaTretje, type PokalIzid } from '../engines/pokal'
 import { veljavneIzdaje } from '../engines/dpSerije'
 import { steVRangSistem, FORMATI_BREZ_RANGA } from '../engines/rangSistem'
+import { zunanjeTockeVOknu } from '../engines/rangZunanje'
 import { tournamentPlayerPoints } from '../engines/tournamentPlacement'
 import {
   RANG_KATEGORIJE, rangKategorijaPrvenstva, kategorijaPoSpolu, type RangKategorija,
@@ -70,6 +74,8 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export interface ChampEntry { champName: string; placeLabel: string; pts: number }
 /** Uvrstitvene točke ekipe (Super liga / Pokal BZS) za enega igralca. */
 export interface UvrstitevEntry { name: string; placeLabel: string; pts: number }
+/** Zunanje (ročno priznane) rang točke — npr. nastopi v italijanski Serie A. */
+export interface ZunanjaEntry { name: string; pts: number }
 export interface LigaEntry {
   name: string
   tier: string
@@ -86,12 +92,14 @@ export interface RangRow {
   playerId: string
   displayName: string
   club: string | null
-  /** ligaRang + dpPts + uvrstitevPts */
+  /** ligaRang + dpPts + uvrstitevPts + zunanjePts */
   rang: number
   ligaRang: number
   dpPts: number
   /** Točke za končno uvrstitev ekipe (Super liga in Pokal BZS). */
   uvrstitevPts: number
+  /** Zunanje priznane točke (npr. Serie A). */
+  zunanjePts: number
   totalPlayed: number
   totalMatchPointsFor: number
   uspesnostPct: number
@@ -99,6 +107,7 @@ export interface RangRow {
   ligaEntries: LigaEntry[]
   champEntries: ChampEntry[]
   uvrstitevEntries: UvrstitevEntry[]
+  zunanjeEntries: ZunanjaEntry[]
 }
 
 /** Povzetek igralčeve statistike v eni sezoni (za stran igralca). */
@@ -126,11 +135,13 @@ type PlayerAcc = {
   ligaRang: number
   dpPts: number
   uvrstitevPts: number
+  zunanjePts: number
   totalPlayed: number
   totalMatchPointsFor: number
   ligaEntries: LigaEntry[]
   champEntries: ChampEntry[]
   uvrstitevEntries: UvrstitevEntry[]
+  zunanjeEntries: ZunanjaEntry[]
   clubName: string | null
 }
 
@@ -282,8 +293,9 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
   function ensureAcc(cat: RangCategory, pid: string): PlayerAcc {
     const m = accByCat[cat]
     if (!m[pid]) m[pid] = {
-      ligaRang: 0, dpPts: 0, uvrstitevPts: 0, totalPlayed: 0, totalMatchPointsFor: 0,
-      ligaEntries: [], champEntries: [], uvrstitevEntries: [], clubName: null,
+      ligaRang: 0, dpPts: 0, uvrstitevPts: 0, zunanjePts: 0,
+      totalPlayed: 0, totalMatchPointsFor: 0,
+      ligaEntries: [], champEntries: [], uvrstitevEntries: [], zunanjeEntries: [], clubName: null,
     }
     return m[pid]
   }
@@ -547,6 +559,25 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
     }
   }))
 
+  // ── Zunanje priznane točke (npr. Serie A) ────────────────────────────────
+  // Vnose hrani `rang_zunanje_tocke`; šteje samo tisto, kar po sidrnem datumu
+  // pade v okno lestvice (engines/rangZunanje).
+  {
+    const { data: zunanje, error: zErr } = await supabase
+      .from('rang_zunanje_tocke')
+      .select('player_id, category, tocke, opis, datum')
+    if (zErr) throw zErr
+    type Vnos = { player_id: string; category: string; tocke: number; opis: string; datum: string }
+    const vOknu = zunanjeTockeVOknu((zunanje ?? []) as Vnos[], cutoffStr, todayStr)
+    for (const v of vOknu) {
+      const cat = v.category as RangCategory
+      if (!RANG_CATEGORIES.includes(cat)) continue
+      const a = ensureAcc(cat, v.player_id)
+      a.zunanjePts += Number(v.tocke)
+      a.zunanjeEntries.push({ name: v.opis, pts: Number(v.tocke) })
+    }
+  }
+
   // ── Igralci z dvojno registracijo (odobrena) ─────────────────────────────
   // Za te velja: ligaški rang = liga z največ točkami (ne vsota obeh lig).
   const { data: drData } = await supabase
@@ -595,10 +626,11 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
           playerId: pid,
           displayName: user?.full_name ?? (isUuid ? `?? ${pid.slice(0, 8)}` : pid),
           club,
-          rang: ligaRang + a.dpPts + a.uvrstitevPts,
+          rang: ligaRang + a.dpPts + a.uvrstitevPts + a.zunanjePts,
           ligaRang,
           dpPts: a.dpPts,
           uvrstitevPts: a.uvrstitevPts,
+          zunanjePts: a.zunanjePts,
           totalPlayed,
           totalMatchPointsFor,
           uspesnostPct: totalPossible > 0 ? totalMatchPointsFor / totalPossible : 0,
@@ -606,9 +638,10 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
           ligaEntries: markedEntries,
           champEntries: a.champEntries.sort((x, y) => y.pts - x.pts),
           uvrstitevEntries: a.uvrstitevEntries.sort((x, y) => y.pts - x.pts),
+          zunanjeEntries: a.zunanjeEntries.sort((x, y) => y.pts - x.pts),
         }
       })
-      .filter(r => r.totalPlayed > 0 || r.dpPts > 0 || r.uvrstitevPts > 0)
+      .filter(r => r.totalPlayed > 0 || r.dpPts > 0 || r.uvrstitevPts > 0 || r.zunanjePts > 0)
       .filter(r => !!r.club)   // odstrani tekmovalce brez kluba (neregistrirani/prosto besedilo)
       .sort((a, b) => b.rang - a.rang || b.totalPlayed - a.totalPlayed)
   }

@@ -286,6 +286,26 @@ export function LeagueRanking() {
                               </div>
                             </div>
                           )}
+
+                          {/* Zunanje priznane točke (npr. Serie A) */}
+                          {row.zunanjeEntries.length > 0 && (
+                            <div>
+                              <p className="font-semibold text-gray-700 mb-2">Tuje lige</p>
+                              <div className="space-y-1">
+                                {row.zunanjeEntries.map((c, ci) => (
+                                  <div key={ci} className="flex items-center gap-2">
+                                    <span className="px-2 py-0.5 rounded bg-bocce-green/10 text-bocce-green font-medium shrink-0">
+                                      Tuja liga
+                                    </span>
+                                    <span className="text-gray-700 truncate">{c.name}</span>
+                                    <span className="ml-auto font-bold text-bocce-green shrink-0">
+                                      +{c.pts.toFixed(2)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </td>
                     </tr>
