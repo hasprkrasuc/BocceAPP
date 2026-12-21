@@ -9,8 +9,9 @@ dist/
 .env.local
 *.local
 
-# Claude Code config
-.claude/
+# Claude Code config (lokalno), razen skupnih agentov v .claude/agents/
+.claude/*
+!.claude/agents/
 
 # OS
 .DS_Store

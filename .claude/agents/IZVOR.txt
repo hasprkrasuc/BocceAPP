@@ -1,0 +1,19 @@
+Agenti v tej mapi so izbor iz zbirke Agency Agents
+  https://github.com/msitarzewski/agency-agents
+  commit dca2ec4dfad654e7e0b355786aa79566ecdeb7d1 (3. 12. 2026), licenca MIT (LICENSE-agency-agents)
+
+Izvirne datoteke so spremenjene le na dveh mestih:
+  1. polje `name` je kratek identifikator (npr. frontend-developer) namesto imena s presledki;
+  2. takoj za glavo je dodan blok s pravili projekta (sklic na CLAUDE.md).
+Preostalo besedilo je dobesedno prevzeto, zato je v angleščini.
+
+Izvirnik -> datoteka tukaj:
+  engineering/engineering-frontend-developer.md     -> frontend-developer.md
+  engineering/engineering-database-optimizer.md     -> database-optimizer.md
+  engineering/engineering-code-reviewer.md          -> code-reviewer.md
+  engineering/engineering-minimal-change-engineer.md -> minimal-change-engineer.md
+  engineering/engineering-software-architect.md     -> software-architect.md
+  testing/testing-accessibility-auditor.md          -> accessibility-auditor.md
+  security/security-appsec-engineer.md              -> appsec-engineer.md
+
+Pri posodobitvi: datoteko znova prevzemi iz izvirnika in ponovi obe spremembi.
