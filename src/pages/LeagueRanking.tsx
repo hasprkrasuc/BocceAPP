@@ -10,10 +10,12 @@ import {
   computeRangLestvica, TIER_LABELS, RANG_CATEGORIES, RANG_CATEGORY_LABELS,
   type RangRow, type RangCategory,
 } from '../lib/rangLestvica'
+import { useAuth } from '../contexts/AuthContext'
 
 const EMPTY_BY_CAT: Record<RangCategory, RangRow[]> = { men: [], women: [], u18: [], u18_women: [], u14: [] }
 
 export function LeagueRanking() {
+  const { user } = useAuth()
   const [byCategory, setByCategory]   = useState<Record<RangCategory, RangRow[]>>(EMPTY_BY_CAT)
   const [cat, setCat]                 = useState<RangCategory>('men')
   const [loading, setLoading]         = useState(true)
@@ -27,7 +29,8 @@ export function LeagueRanking() {
     setLoading(true)
     setError(null)
     try {
-      const { byCategory, cutoffLabel } = await computeRangLestvica()
+      // Prijavljeni je lahko pravkar kaj vpisal — njemu predpomnjene lestvice ne kažemo.
+      const { byCategory, cutoffLabel } = await computeRangLestvica({ sveze: !!user })
       setCutoffLabel(cutoffLabel)
       setByCategory(byCategory)
     } catch (e) {
