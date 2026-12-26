@@ -203,7 +203,7 @@ export default function MojKlub() {
                 <tr className={`border-b border-gray-100 ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>
                   <td className="px-2 py-2">
                     {c.photo_url ? (
-                      <img src={c.photo_url} alt="" className="w-8 h-8 rounded-full object-cover border border-gray-200" />
+                      <img loading="lazy" decoding="async" src={c.photo_url} alt="" className="w-8 h-8 rounded-full object-cover border border-gray-200" />
                     ) : (
                       <span className="w-8 h-8 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-300 text-sm">👤</span>
                     )}

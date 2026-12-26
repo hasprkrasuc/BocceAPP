@@ -46,6 +46,8 @@ export default function KlubskiGrb({ ime, logoUrl, velikost = 'md', className = 
         src={logoUrl}
         alt=""
         aria-hidden="true"
+        loading="lazy"
+        decoding="async"
         className={`${mere} rounded-full object-contain bg-white border border-gray-200 shrink-0 ${className}`}
       />
     )

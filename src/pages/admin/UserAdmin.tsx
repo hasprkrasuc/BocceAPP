@@ -489,7 +489,7 @@ export default function UserAdmin() {
                   <tr className={`border-b border-gray-100 hover:bg-bocce-green/5 transition-colors ${i % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}`}>
                     <td className="px-2 py-2">
                       {u.photo_url ? (
-                        <img src={u.photo_url} alt="" className="w-8 h-8 rounded-full object-cover border border-gray-200" />
+                        <img loading="lazy" decoding="async" src={u.photo_url} alt="" className="w-8 h-8 rounded-full object-cover border border-gray-200" />
                       ) : (
                         <span className="w-8 h-8 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-300 text-sm">👤</span>
                       )}

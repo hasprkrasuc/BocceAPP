@@ -328,7 +328,7 @@ export default function ClubAdmin() {
             <div className="flex items-start gap-4">
               <div className="flex-shrink-0">
                 {c.logo_url ? (
-                  <img src={c.logo_url} alt={c.name} className="w-14 h-14 rounded-lg object-contain bg-gray-50 border border-gray-100" />
+                  <img loading="lazy" decoding="async" src={c.logo_url} alt={c.name} className="w-14 h-14 rounded-lg object-contain bg-gray-50 border border-gray-100" />
                 ) : (
                   <div className="w-14 h-14 rounded-lg bg-bocce-green/10 flex items-center justify-center text-xl font-bold text-bocce-green">
                     {(c.short_name ?? c.name).charAt(0)}
