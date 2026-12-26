@@ -27,6 +27,8 @@
  */
 
 import { supabase } from '../supabase'
+import { fetchAllRows } from './fetchAllRows'
+import { predpomni } from './predpomnilnik'
 import { aggregatePlayerStats, calculateRang, stripReserve } from '../engines/leagueStats'
 import { placementPoints, placementLabel } from './dpPlacement'
 import { calculateStandings } from '../engines/league'
@@ -191,22 +193,91 @@ export async function preberiUporabnikePoIdjih<T extends { id: string }>(
   stolpci: string,
 ): Promise<Record<string, T>> {
   const zemljevid: Record<string, T> = {}
-  const unikatni = [...new Set(ids)]
-  for (let i = 0; i < unikatni.length; i += KOS) {
-    const { data, error } = await supabase
-      .from('users').select(stolpci).in('id', unikatni.slice(i, i + KOS))
+  const vrstice = (await Promise.all(porcije([...new Set(ids)]).map(async porcija => {
+    const { data, error } = await supabase.from('users').select(stolpci).in('id', porcija)
     // Napake ne požiramo: prazen zemljevid je videti kot "teh ljudi ni".
     if (error) throw error
-    for (const u of ((data ?? []) as unknown as T[])) zemljevid[u.id] = u
-  }
+    return (data ?? []) as unknown as T[]
+  }))).flat()
+  for (const u of vrstice) zemljevid[u.id] = u
   return zemljevid
+}
+
+/** Id-ji v porcijah, ki še gredo v URL enega `in(...)` (glej `KOS`). */
+function porcije<T>(seznam: T[]): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < seznam.length; i += KOS) out.push(seznam.slice(i, i + KOS))
+  return out
+}
+
+function poSkupinah<T>(vrstice: T[], kljuc: (v: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>()
+  for (const v of vrstice) {
+    const skupina = out.get(kljuc(v))
+    if (skupina) skupina.push(v)
+    else out.set(kljuc(v), [v])
+  }
+  return out
+}
+
+type Zapisnik = LeagueMatchResult & { discipline_results?: LeagueMatchDisciplineResult[] }
+
+const STOLPCI_TEKME = 'id, season_id, round_number, home_team_id, away_team_id, home_score, away_score, status, scheduled_date, chief_judge_id, judge_ids, group_label'
+
+/** Samo stolpci, ki jih bere `aggregatePlayerStats`. */
+const STOLPCI_ZAPISNIKA = 'fixture_id, discipline_results:league_match_discipline_results(discipline_id, home_players, away_players, home_match_points, away_match_points, home_score, away_score)'
+
+/**
+ * Tekme, discipline in zapisniki več sezon naenkrat.
+ *
+ * Prej je vsaka sezona zase sprožila štiri poizvedbe — pri štiridesetih sezonah
+ * 160 zahtev na en obisk lestvice. PostgREST vrne največ 1.000 vrstic, zato gre
+ * vse po straneh (`fetchAllRows`); zapisniki gredo po porcijah id-jev tekem, in
+ * ker je na tekmo največ en zapisnik, porcija te meje ne doseže.
+ */
+async function preberiSezonskePodatke(seasonIds: string[], okno?: { od: string; do: string }) {
+  const [tekme, discipline] = await Promise.all([
+    fetchAllRows<LeagueFixture>((od, doVkljucno) => {
+      let q = supabase.from('league_fixtures').select(STOLPCI_TEKME).in('season_id', seasonIds)
+      if (okno) q = q.gte('scheduled_date', okno.od).lte('scheduled_date', okno.do)
+      return q.order('id').range(od, doVkljucno) as never
+    }),
+    fetchAllRows<LeagueSeasonDiscipline>((od, doVkljucno) =>
+      supabase.from('league_season_disciplines').select('*')
+        .in('season_id', seasonIds).order('id').range(od, doVkljucno) as never),
+  ])
+
+  const zapisniki = (await Promise.all(porcije(tekme.map(t => t.id)).map(async porcija => {
+    const { data, error } = await supabase
+      .from('league_match_results').select(STOLPCI_ZAPISNIKA).in('fixture_id', porcija)
+    if (error) throw error
+    return (data ?? []) as unknown as Zapisnik[]
+  }))).flat()
+
+  return {
+    tekme: poSkupinah(tekme, t => t.season_id),
+    discipline: poSkupinah(discipline, d => d.season_id),
+    zapisnikTekme: new Map(zapisniki.map(z => [z.fixture_id, z])),
+  }
+}
+
+function zapisnikiTekem(tekme: LeagueFixture[], zapisnikTekme: Map<string, Zapisnik>): Zapisnik[] {
+  return tekme.flatMap(t => zapisnikTekme.get(t.id) ?? [])
 }
 
 /** Uvrstitev enega tekmovalca na enem državnem prvenstvu. */
 interface DpUvrstitev { playerId: string; pts: number; placeLabel: string }
 
+type PrijavaPrvenstva = {
+  id: string
+  tournament_id: string
+  player1_id: string | null; player2_id: string | null
+  player1_guest_id: string | null; player2_guest_id: string | null
+  final_rank: number | null
+}
+
 /**
- * Uvrstitve enega državnega prvenstva — iz grafikona ali iz odigrane mreže.
+ * Uvrstitve državnih prvenstev — iz grafikona ali iz odigrane mreže.
  *
  * Zgodovinsko uvožena prvenstva imajo ročno vpisan `final_rank`; ta ima
  * prednost, ker aplikacija njihovih tekem sploh nima.
@@ -218,64 +289,131 @@ interface DpUvrstitev { playerId: string; pts: number; placeLabel: string }
  * mreže — po istem motorju kot lestvica serij (`tournamentPlayerPoints`), da se
  * točkovanji ne razideta.
  */
-async function uvrstitvePrvenstva(champId: string): Promise<DpUvrstitev[]> {
-  const { data: regs, error } = await supabase
-    .from('tournament_registrations')
-    .select('id, player1_id, player2_id, player1_guest_id, player2_guest_id, final_rank')
-    .eq('tournament_id', champId)
-  // Napake ne požiramo: prazen rezultat je videti kot »prvenstvo brez izidov«
-  // in bi tiho pobrisal točke celega prvenstva z lestvice.
-  if (error) throw error
-  type Prijava = {
-    id: string
-    player1_id: string | null; player2_id: string | null
-    player1_guest_id: string | null; player2_guest_id: string | null
-    final_rank: number | null
-  }
-  const prijave = (regs ?? []) as unknown as Prijava[]
+async function uvrstitvePrvenstev(champIds: string[]): Promise<Map<string, DpUvrstitev[]>> {
+  const out = new Map<string, DpUvrstitev[]>()
+  if (champIds.length === 0) return out
+
+  // Napake ne požiramo (fetchAllRows jih vrže): prazen rezultat je videti kot
+  // »prvenstvo brez izidov« in bi tiho pobrisal točke celega prvenstva.
+  const prijave = poSkupinah(await fetchAllRows<PrijavaPrvenstva>((od, doVkljucno) =>
+    supabase.from('tournament_registrations')
+      .select('id, tournament_id, player1_id, player2_id, player1_guest_id, player2_guest_id, final_rank')
+      .in('tournament_id', champIds).order('id').range(od, doVkljucno) as never), r => r.tournament_id)
 
   // 1) Ročno vpisan končni vrstni red (grafikon) — ima prednost.
-  const zVrstnimRedom = prijave.filter(r => r.final_rank != null)
-  if (zVrstnimRedom.length > 0) {
-    const out: DpUvrstitev[] = []
+  const izMreze: string[] = []
+  for (const champId of champIds) {
+    const zVrstnimRedom = (prijave.get(champId) ?? []).filter(r => r.final_rank != null)
+    if (zVrstnimRedom.length === 0) { izMreze.push(champId); continue }
+    const rows: DpUvrstitev[] = []
     for (const r of zVrstnimRedom) {
       const pts = placementPoints(r.final_rank!)
       if (pts <= 0) continue
       const placeLabel = placementLabel(r.final_rank!)
       for (const pid of [r.player1_id, r.player2_id].filter(Boolean) as string[]) {
-        out.push({ playerId: pid, pts, placeLabel })
+        rows.push({ playerId: pid, pts, placeLabel })
       }
     }
-    return out
+    out.set(champId, rows)
   }
+  if (izMreze.length === 0) return out
 
   // 2) Izpeljava iz odigrane izločilne mreže.
-  const [{ data: groups, error: gErr }, { data: matches, error: mErr }] = await Promise.all([
-    supabase.from('tournament_groups')
-      .select('id, group_teams(id, registration_id)')
-      .eq('tournament_id', champId),
-    supabase.from('matches')
-      .select('stage, team_a_id, team_b_id, winner_id')
-      .eq('tournament_id', champId).neq('stage', 'group').eq('status', 'completed'),
+  type Skupina = { tournament_id: string; group_teams?: Array<{ id: string; registration_id: string }> }
+  type IzlocilnaTekma = {
+    tournament_id: string; stage: string
+    team_a_id: string | null; team_b_id: string | null; winner_id: string | null
+  }
+  const [skupine, tekme] = await Promise.all([
+    fetchAllRows<Skupina>((od, doVkljucno) =>
+      supabase.from('tournament_groups')
+        .select('id, tournament_id, group_teams(id, registration_id)')
+        .in('tournament_id', izMreze).order('id').range(od, doVkljucno) as never),
+    fetchAllRows<IzlocilnaTekma>((od, doVkljucno) =>
+      supabase.from('matches')
+        .select('id, tournament_id, stage, team_a_id, team_b_id, winner_id')
+        .in('tournament_id', izMreze).neq('stage', 'group').eq('status', 'completed')
+        .order('id').range(od, doVkljucno) as never),
   ])
-  if (gErr) throw gErr
-  if (mErr) throw mErr
+  const skupinePo = poSkupinah(skupine, s => s.tournament_id)
+  const tekmePo = poSkupinah(tekme, t => t.tournament_id)
 
-  const groupTeams = ((groups ?? []) as unknown as Array<{
-    group_teams?: Array<{ id: string; registration_id: string }>
-  }>).flatMap(g => g.group_teams ?? [])
+  for (const champId of izMreze) {
+    out.set(champId, tournamentPlayerPoints({
+      registrations: prijave.get(champId) ?? [],
+      groupTeams: (skupinePo.get(champId) ?? []).flatMap(g => g.group_teams ?? []),
+      knockoutMatches: tekmePo.get(champId) ?? [],
+    }).map(p => ({ playerId: p.player_id, pts: p.points, placeLabel: p.placeLabel })))
+  }
+  return out
+}
 
-  return tournamentPlayerPoints({
-    registrations: prijave,
-    groupTeams,
-    knockoutMatches: (matches ?? []) as unknown as Array<{
-      stage: string; team_a_id: string | null; team_b_id: string | null; winner_id: string | null
-    }>,
-  }).map(p => ({ playerId: p.player_id, pts: p.points, placeLabel: p.placeLabel }))
+/** Zaključena državna prvenstva v oknu lestvice skupaj z njihovimi uvrstitvami. */
+async function preberiPrvenstvaVOknu(cutoffStr: string, todayStr: string) {
+  const { data: allChamps } = await supabase
+    .from('tournaments')
+    .select('id, name, date, category, discipline_type')
+    .eq('kind', 'championship')
+    .eq('status', 'completed')
+
+  // ENOTNO 365-dnevno okno za vse kategorije (tudi moški) — DP izven okna ne štejejo.
+  const vOknu = (allChamps ?? []).filter(c => {
+    const raw = (c as { category?: string }).category
+    // MIX (mešane dvojice): šteje za oba spola.
+    if (raw === 'mixed') return c.date >= cutoffStr && c.date <= todayStr
+    if (!toRangCategory(raw)) return false
+    return c.date >= cutoffStr && c.date <= todayStr
+  })
+
+  return { vOknu, izidiPrvenstva: await uvrstitvePrvenstev(vOknu.map(c => c.id)) }
+}
+
+/**
+ * Vse tekme in ekipe sezon, ki dajo točke za uvrstitev ekipe. Cele sezone (brez
+ * okna): lestvica rednega dela in končnica potrebujeta vse tekme.
+ */
+async function preberiZaUvrstitve(seasonIds: string[]): Promise<[LeagueFixture[], LeagueTeam[]]> {
+  if (seasonIds.length === 0) return [[], []]
+  return Promise.all([
+    fetchAllRows<LeagueFixture>((od, doVkljucno) =>
+      supabase.from('league_fixtures')
+        .select(STOLPCI_TEKME)
+        .in('season_id', seasonIds).order('id').range(od, doVkljucno) as never),
+    fetchAllRows<LeagueTeam>((od, doVkljucno) =>
+      supabase.from('league_teams')
+        // `penalty_points` MORA biti v seznamu. Iz teh ekip računamo končno
+        // uvrstitev v ligi (calculateStandings), ta pa odbitek za kazen jemlje
+        // z ekipe. Brez stolpca bi bil undefined → 0 in uvrstitvene točke na
+        // rang lestvici bi se računale po lestvici PRED kaznijo, medtem ko bi
+        // javna lestvica kazala drugačen vrstni red.
+        .select('id, season_id, club_name, draw_number, final_rank, penalty_points, league_team_players(player_id)')
+        .in('season_id', seasonIds).order('id').range(od, doVkljucno) as never),
+  ])
+}
+
+/** Koliko časa velja izračunana lestvica v pomnilniku zavihka. */
+const RANG_TTL_MS = 2 * 60 * 1000
+const predpomnjenaLestvica = predpomni(RANG_TTL_MS, izracunajRangLestvico)
+
+/**
+ * Rang lestvica, predpomnjena za dve minuti: stran lestvice in vsaka kartica
+ * igralca jo potrebujeta, izračun pa prebere več tisoč vrstic.
+ *
+ * Žreb in nosilne vrednosti morajo gledati sveže stanje — ti kličejo z
+ * `{ sveze: true }`.
+ */
+export function computeRangLestvica({ sveze = false }: { sveze?: boolean } = {}): Promise<RangLestvica> {
+  if (sveze) predpomnjenaLestvica.razveljavi()
+  return predpomnjenaLestvica.dobi()
+}
+
+/** Po vsakem vpisu, ki spremeni lestvico (npr. mednarodne točke). */
+export function razveljaviRangLestvico(): void {
+  predpomnjenaLestvica.razveljavi()
 }
 
 /** Izračuna rang lestvice (po kategoriji) + povzetke po sezonah za vsakega igralca. */
-export async function computeRangLestvica(): Promise<RangLestvica> {
+async function izracunajRangLestvico(): Promise<RangLestvica> {
   const today = new Date()
   const cutoff = new Date(today)
   cutoff.setFullYear(cutoff.getFullYear() - 1)
@@ -300,6 +438,19 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
     return m[pid]
   }
 
+  // Poizvedbe, ki niso odvisne od lig, tečejo vzporedno z njimi; čakamo jih šele
+  // tam, kjer jih računamo — vrstni red računanja ostane isti.
+  const prvenstvaP = preberiPrvenstvaVOknu(cutoffStr, todayStr)
+  const zunanjeP = Promise.resolve(supabase
+    .from('rang_zunanje_tocke')
+    .select('player_id, category, tocke, opis, datum'))
+  const dvojneP = Promise.resolve(supabase
+    .from('double_registrations')
+    .select('player_id')
+    .eq('status', 'approved'))
+  // Brez tega bi napaka pred `await` ostala neujeta; `await` spodaj jo vrže.
+  for (const p of [prvenstvaP, zunanjeP, dvojneP]) p.catch(() => {})
+
   // ── Liga sezone ───────────────────────────────────────────────────────────
   const { data: seasons, error: sErr } = await supabase
     .from('league_seasons')
@@ -315,6 +466,11 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
     .order('year', { ascending: false })
   if (sErr) throw sErr
 
+  const uvrstitveneSezone = (seasons ?? []).filter(s =>
+    s.status === 'completed' && steUvrstitveEkip(s))
+  const uvrstitveP = preberiZaUvrstitve(uvrstitveneSezone.map(s => s.id))
+  uvrstitveP.catch(() => {})
+
   if (seasons?.length) {
     type SeasonBundle = {
       season: typeof seasons[0]
@@ -324,48 +480,38 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
       playerClub: Record<string, string>
     }
 
-    const bundles: SeasonBundle[] = await Promise.all(
-      seasons.map(async season => {
-        const fixtureQuery = supabase
-          .from('league_fixtures')
-          .select('id, season_id, round_number, home_team_id, away_team_id, home_score, away_score, status, scheduled_date, chief_judge_id, judge_ids, group_label')
-          .eq('season_id', season.id)
+    type EkipaSPostavo = { season_id: string; club_name: string; league_team_players: Array<{ player_id: string }> }
+    const seasonIds = seasons.map(s => s.id)
+    const [podatki, ekipe] = await Promise.all([
+      // Enotno 365-dnevno okno — štejejo le tekme iz zadnjih 365 dni.
+      preberiSezonskePodatke(seasonIds, { od: cutoffStr, do: todayStr }),
+      fetchAllRows<EkipaSPostavo>((od, doVkljucno) =>
+        supabase.from('league_teams')
+          .select('season_id, club_name, league_team_players(player_id)')
+          .in('season_id', seasonIds).order('id').range(od, doVkljucno) as never),
+    ])
+    const ekipePoSezoni = poSkupinah(ekipe, e => e.season_id)
 
-        const [{ data: fixtures }, { data: teamData }] = await Promise.all([
-          // Enotno 365-dnevno okno — štejejo le tekme iz zadnjih 365 dni.
-          fixtureQuery.gte('scheduled_date', cutoffStr).lte('scheduled_date', todayStr),
-          supabase.from('league_teams')
-            .select('club_name, league_team_players(player_id)')
-            .eq('season_id', season.id),
-        ])
-
-        const fixtureIds = (fixtures ?? []).map(f => f.id)
-
-        const [{ data: disciplines }, { data: matchResults }] = await Promise.all([
-          supabase.from('league_season_disciplines').select('*').eq('season_id', season.id),
-          fixtureIds.length > 0
-            ? supabase.from('league_match_results')
-                .select('*, discipline_results:league_match_discipline_results(*)')
-                .in('fixture_id', fixtureIds)
-            : Promise.resolve({ data: [] as unknown[] }),
-        ])
-
-        const playerClub: Record<string, string> = {}
-        for (const team of (teamData ?? []) as Array<{ club_name: string; league_team_players: Array<{ player_id: string }> }>) {
-          for (const tp of (team.league_team_players ?? [])) {
-            if (tp.player_id) playerClub[tp.player_id] = team.club_name
-          }
+    const bundles: SeasonBundle[] = seasons.map(season => {
+      const fixtures = podatki.tekme.get(season.id) ?? []
+      // Kdor je v isti sezoni na dveh seznamih, dobi klub zadnje ekipe po imenu
+      // kluba — tako je bilo prej, ko je vrstni red določal indeks v bazi.
+      const poImenu = [...(ekipePoSezoni.get(season.id) ?? [])]
+        .sort((a, b) => a.club_name.trim().toLowerCase().localeCompare(b.club_name.trim().toLowerCase()))
+      const playerClub: Record<string, string> = {}
+      for (const team of poImenu) {
+        for (const tp of (team.league_team_players ?? [])) {
+          if (tp.player_id) playerClub[tp.player_id] = team.club_name
         }
-
-        return {
-          season,
-          fixtures: (fixtures ?? []) as LeagueFixture[],
-          disciplines: (disciplines ?? []) as LeagueSeasonDiscipline[],
-          matchResults: (matchResults ?? []) as Array<LeagueMatchResult & { discipline_results?: LeagueMatchDisciplineResult[] }>,
-          playerClub,
-        }
-      }),
-    )
+      }
+      return {
+        season,
+        fixtures,
+        disciplines: podatki.discipline.get(season.id) ?? [],
+        matchResults: zapisnikiTekem(fixtures, podatki.zapisnikTekme),
+        playerClub,
+      }
+    })
 
     // Spol igralcev iz ligaških postav — za delitev U18 lige: punce štejejo v
     // rang za mladinke (u18_women), fantje v u18.
@@ -424,25 +570,7 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
   }
 
   // ── Državna prvenstva ─────────────────────────────────────────────────────
-  const { data: allChamps } = await supabase
-    .from('tournaments')
-    .select('id, name, date, category, discipline_type')
-    .eq('kind', 'championship')
-    .eq('status', 'completed')
-
-  // ENOTNO 365-dnevno okno za vse kategorije (tudi moški) — DP izven okna ne štejejo.
-  const vOknu = (allChamps ?? []).filter(c => {
-    const raw = (c as { category?: string }).category
-    // MIX (mešane dvojice): šteje za oba spola.
-    if (raw === 'mixed') return c.date >= cutoffStr && c.date <= todayStr
-    if (!toRangCategory(raw)) return false
-    return c.date >= cutoffStr && c.date <= todayStr
-  })
-
-  const izidiPrvenstva = new Map<string, DpUvrstitev[]>()
-  await Promise.all(vOknu.map(async champ => {
-    izidiPrvenstva.set(champ.id, await uvrstitvePrvenstva(champ.id))
-  }))
+  const { vOknu, izidiPrvenstva } = await prvenstvaP
 
   // Pri istem prvenstvu šteje samo najnovejša izdaja: DP dvojice 2026 vzame
   // mesto DP dvojice 2025 takoj, ko ima vpisane izide, ne šele ko starega poje
@@ -451,81 +579,60 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
     ...c, imaIzide: (izidiPrvenstva.get(c.id) ?? []).length > 0,
   })))
 
-  if (championships.length) {
-    await Promise.all(championships.map(async champ => {
-      const rawCat = (champ as { category?: string }).category
-      const isMixed = rawCat === 'mixed'
-      const champCat = isMixed ? null : toRangCategory(rawCat)
-      if (!isMixed && !champCat) return
+  // Spole igralcev MIX prvenstev preberemo za vsa naenkrat.
+  const mixIds = championships
+    .filter(c => (c as { category?: string }).category === 'mixed')
+    .flatMap(c => (izidiPrvenstva.get(c.id) ?? []).map(r => r.playerId))
+    .filter(id => UUID_RE.test(id))
+  const mixSpoli = await preberiUporabnikePoIdjih<{ id: string; gender: string | null }>(
+    mixIds, 'id, gender')
 
-      const rows = izidiPrvenstva.get(champ.id) ?? []
+  for (const champ of championships) {
+    const rawCat = (champ as { category?: string }).category
+    const isMixed = rawCat === 'mixed'
+    const champCat = isMixed ? null : toRangCategory(rawCat)
+    if (!isMixed && !champCat) continue
 
+    for (const u of izidiPrvenstva.get(champ.id) ?? []) {
       // Pri MIX prvenstvu vsak igralec pripada svoji spolni kategoriji.
-      let genderCat: (pid: string) => RangCategory | null
-      if (isMixed) {
-        const pids = rows.map(r => r.playerId)
-        const spoli = await preberiUporabnikePoIdjih<{ id: string; gender: string | null }>(
-          pids.filter(id => UUID_RE.test(id)), 'id, gender')
-        genderCat = pid => {
-          const g = spoli[pid]?.gender
-          return kategorijaPoSpolu(g)
-        }
-      } else {
-        genderCat = () => champCat
-      }
-
-      for (const u of rows) {
-        const cat = genderCat(u.playerId)
-        if (!cat) continue
-        const a = ensureAcc(cat, u.playerId)
-        a.dpPts += u.pts
-        a.champEntries.push({ champName: champ.name, placeLabel: u.placeLabel, pts: u.pts })
-      }
-    }))
+      const cat = isMixed ? kategorijaPoSpolu(mixSpoli[u.playerId]?.gender) : champCat
+      if (!cat) continue
+      const a = ensureAcc(cat, u.playerId)
+      a.dpPts += u.pts
+      a.champEntries.push({ champName: champ.name, placeLabel: u.placeLabel, pts: u.pts })
+    }
   }
 
   // ── Uvrstitve ekip: Super liga in Pokal BZS ──────────────────────────────
   // Vsak igralec ekipe (postava) dobi točke po končnem mestu: Super liga
   // 16/10/7/7, pokal polovico. Šteje ZAKLJUČENO tekmovanje, katerega zadnja
   // odigrana tekma (ali `ended_on`, če tekem ni) pade v 365-dnevno okno.
-  const uvrstitveneSezone = (seasons ?? []).filter(s =>
-    s.status === 'completed' && steUvrstitveEkip(s))
+  const [uvTekme, uvEkipe] = await uvrstitveP
+  const uvTekmePo = poSkupinah(uvTekme, f => f.season_id)
+  const uvEkipePo = poSkupinah(uvEkipe, t => t.season_id)
 
-  await Promise.all(uvrstitveneSezone.map(async season => {
+  for (const season of uvrstitveneSezone) {
     const cat = toRangCategory((season as { category?: string }).category)
-    if (!cat) return
+    if (!cat) continue
     const jePokal = season.format === 'pokal'
 
-    // Cela sezona (brez okna): lestvica rednega dela in končnica potrebujeta
-    // vse tekme, ne le tistih iz zadnjih 365 dni.
-    const [{ data: fixtures }, { data: teams }] = await Promise.all([
-      supabase.from('league_fixtures')
-        .select('id, round_number, home_team_id, away_team_id, home_score, away_score, status, scheduled_date, group_label')
-        .eq('season_id', season.id),
-      supabase.from('league_teams')
-        // `penalty_points` MORA biti v seznamu. Spodaj iz teh ekip računamo
-        // končno uvrstitev v ligi (calculateStandings), ta pa odbitek za kazen
-        // jemlje z ekipe. Brez stolpca bi bil undefined → 0 in uvrstitvene
-        // točke na rang lestvici bi se računale po lestvici PRED kaznijo,
-        // medtem ko bi javna lestvica kazala drugačen vrstni red.
-        .select('id, club_name, draw_number, final_rank, penalty_points, league_team_players(player_id)')
-        .eq('season_id', season.id),
-    ])
-    const odigrane = ((fixtures ?? []) as LeagueFixture[]).filter(f => f.status === 'completed')
+    const fixtures = uvTekmePo.get(season.id) ?? []
+    const teams = uvEkipePo.get(season.id) ?? []
+    const odigrane = fixtures.filter(f => f.status === 'completed')
     const zadnja = odigrane.reduce<string | null>(
       (max, f) => f.scheduled_date && (!max || f.scheduled_date > max) ? f.scheduled_date : max, null)
     const konec = zadnja?.slice(0, 10) ?? (season as { ended_on?: string | null }).ended_on ?? null
-    if (!konec || konec < cutoffStr || konec > todayStr) return
+    if (!konec || konec < cutoffStr || konec > todayStr) continue
 
     // Ročno vnesena uvrstitev prepiše izračunano — za tekmovanja, katerih
     // tekem aplikacija nima (zgodovinski uvozi, npr. Pokal BZS 2025/26).
-    const rocno = ((teams ?? []) as LeagueTeam[]).filter(t => t.final_rank != null)
+    const rocno = teams.filter(t => t.final_rank != null)
 
     let mesta: Map<string, number>
     if (rocno.length > 0) {
       mesta = new Map(rocno.map(t => [t.id, t.final_rank!]))
     } else if (jePokal) {
-      const ekipe = ((teams ?? []) as LeagueTeam[])
+      const ekipe = teams
         .filter(t => t.draw_number !== null)
         .map(t => ({ teamId: t.id, drawNumber: t.draw_number! }))
       const izidi: PokalIzid[] = odigrane
@@ -538,13 +645,12 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
       // 3. mesto, kjer jo pokal ima — oboje enako kot na strani pokala.
       mesta = koncneUvrstitvePokala(ekipe, izidi, imaTekmoZaTretje(season as { format?: string | null; category?: string | null }))
     } else {
-      const standings = calculateStandings(
-        (teams ?? []) as LeagueTeam[], (fixtures ?? []) as LeagueFixture[], season)
-      mesta = koncnaUvrstitevLige(standings.map(s => s.team.id), (fixtures ?? []) as LeagueFixture[])
+      const standings = calculateStandings(teams, fixtures, season)
+      mesta = koncnaUvrstitevLige(standings.map(s => s.team.id), fixtures)
     }
 
     const tocke = jePokal ? tockeUvrstitvePokal : tockeUvrstitveSuperLiga
-    const postave = new Map(((teams ?? []) as LeagueTeam[])
+    const postave = new Map(teams
       .map(t => [t.id, (t.league_team_players ?? [])
         .map(p => p.player_id)
         .filter((id): id is string => !!id)]))
@@ -557,15 +663,13 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
       a.uvrstitevPts += u.pts
       a.uvrstitevEntries.push({ name: season.name, placeLabel: u.placeLabel, pts: u.pts })
     }
-  }))
+  }
 
   // ── Zunanje priznane točke (npr. Serie A) ────────────────────────────────
   // Vnose hrani `rang_zunanje_tocke`; šteje samo tisto, kar po sidrnem datumu
   // pade v okno lestvice (engines/rangZunanje).
   {
-    const { data: zunanje, error: zErr } = await supabase
-      .from('rang_zunanje_tocke')
-      .select('player_id, category, tocke, opis, datum')
+    const { data: zunanje, error: zErr } = await zunanjeP
     if (zErr) throw zErr
     type Vnos = { player_id: string; category: string; tocke: number; opis: string; datum: string }
     const vOknu = zunanjeTockeVOknu((zunanje ?? []) as Vnos[], cutoffStr, todayStr)
@@ -580,10 +684,7 @@ export async function computeRangLestvica(): Promise<RangLestvica> {
 
   // ── Igralci z dvojno registracijo (odobrena) ─────────────────────────────
   // Za te velja: ligaški rang = liga z največ točkami (ne vsota obeh lig).
-  const { data: drData } = await supabase
-    .from('double_registrations')
-    .select('player_id')
-    .eq('status', 'approved')
+  const { data: drData } = await dvojneP
   const doubleRegPids = new Set(((drData ?? []) as Array<{ player_id: string }>).map(d => d.player_id))
 
   // ── Razreši imena & klube (enkrat za vse kategorije) ──────────────────────
@@ -677,25 +778,18 @@ export async function computePlayerSeasonStats(playerId: string): Promise<Player
     if (s?.id && steVRangSistem(s.format)) seasonMap.set(s.id, s)
   }
 
-  const out = await Promise.all([...seasonMap.values()].map(async season => {
-    const { data: fixtures } = await supabase
-      .from('league_fixtures')
-      .select('id, season_id, round_number, home_team_id, away_team_id, home_score, away_score, status, scheduled_date')
-      .eq('season_id', season.id)
-    const fixtureIds = (fixtures ?? []).map(f => f.id)
-    if (!fixtureIds.length) return null
+  const sezone = [...seasonMap.values()]
+  if (sezone.length === 0) return []
+  const podatki = await preberiSezonskePodatke(sezone.map(s => s.id))
 
-    const [{ data: disciplines }, { data: matchResults }] = await Promise.all([
-      supabase.from('league_season_disciplines').select('*').eq('season_id', season.id),
-      supabase.from('league_match_results')
-        .select('*, discipline_results:league_match_discipline_results(*)')
-        .in('fixture_id', fixtureIds),
-    ])
+  const out = sezone.map(season => {
+    const fixtures = podatki.tekme.get(season.id) ?? []
+    if (!fixtures.length) return null
 
     const stats = aggregatePlayerStats(
-      (matchResults ?? []) as Array<LeagueMatchResult & { discipline_results?: LeagueMatchDisciplineResult[] }>,
-      (fixtures ?? []) as LeagueFixture[],
-      (disciplines ?? []) as LeagueSeasonDiscipline[],
+      zapisnikiTekem(fixtures, podatki.zapisnikTekme),
+      fixtures,
+      podatki.discipline.get(season.id) ?? [],
     )
     const ps = stats.find(s => s.playerId === playerId)
     if (!ps || ps.totalPlayed === 0) return null
@@ -715,7 +809,7 @@ export async function computePlayerSeasonStats(playerId: string): Promise<Player
       rang: entry.rang,
       active: season.status === 'active',
     } as PlayerSeasonSummary
-  }))
+  })
 
   return (out.filter(Boolean) as PlayerSeasonSummary[])
     .sort((a, b) => b.year - a.year || a.seasonName.localeCompare(b.seasonName))

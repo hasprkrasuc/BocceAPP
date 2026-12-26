@@ -298,7 +298,7 @@ export default function TournamentEdit() {
   async function ensureRang() {
     setRangLoading(true)
     try {
-      setRangLestvica((await computeRangLestvica()).byCategory)
+      setRangLestvica((await computeRangLestvica({ sveze: true })).byCategory)
     } catch {
       setRangLestvica(PRAZEN_RANG)
     }
@@ -723,7 +723,7 @@ export default function TournamentEdit() {
         // Če rang še ni naložen, ga naloži zdaj (npr. hiter klik pred učinkom).
         let rp = rangByPlayer
         if (rp === null) {
-          const lestvica = (await computeRangLestvica()).byCategory
+          const lestvica = (await computeRangLestvica({ sveze: true })).byCategory
           setRangLestvica(lestvica)
           rp = rangPoIgralcu(tournament?.category, lestvica, spoliIgralcev(registrations))
         }
@@ -957,7 +957,7 @@ export default function TournamentEdit() {
     if (groups.length > 0 && !confirm('Ponoven žreb izbriše obstoječo mrežo. Nadaljujem?')) return
     setDrawLoading(true); setMessage('')
     try {
-      const rang = await computeRangLestvica()
+      const rang = await computeRangLestvica({ sveze: true })
       const rangPoints = rangPoIgralcu(tournament?.category, rang.byCategory, spoliIgralcev(registrations))
       const regs = confirmed.map(r => ({ id: r.id, player1_id: r.player1_id, player2_id: r.player2_id }))
       const res = await drawKnockout(id!, regs, rangPoints, {

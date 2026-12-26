@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../supabase'
-import { RANG_CATEGORIES, RANG_CATEGORY_LABELS, type RangCategory } from '../../lib/rangLestvica'
+import { RANG_CATEGORIES, RANG_CATEGORY_LABELS, razveljaviRangLestvico, type RangCategory } from '../../lib/rangLestvica'
 
 /**
  * Ročni vpis rang točk — svetovna prvenstva, tuje lige in drugi priznani
@@ -69,6 +69,7 @@ export default function RangTocke() {
     })
     setBusy(false)
     if (error) { setMessage(`❌ ${error.message}`); return }
+    razveljaviRangLestvico()
     setMessage(`✓ Vpisano: ${izbran.full_name} +${st}`)
     setIzbran(null); setIskanje(''); setTocke(''); setOpis('')
     await load()
@@ -78,6 +79,7 @@ export default function RangTocke() {
     if (!window.confirm(`Odstranim vnos »${v.opis}« (${v.igralec?.full_name ?? v.player_id}, +${v.tocke})?`)) return
     const { error } = await supabase.from('rang_zunanje_tocke').delete().eq('id', v.id)
     if (error) { setMessage(`❌ ${error.message}`); return }
+    razveljaviRangLestvico()
     await load()
   }
 
