@@ -15,11 +15,13 @@ import {
  * neodigrano; nova propagacija steče, ko se izid vnese znova.
  */
 export async function propagateKnockout(tournamentId: string): Promise<void> {
-  const { data } = await supabase
+  const { data, error: berljivost } = await supabase
     .from('matches')
     .select('id, stage, match_number, team_a_id, team_b_id, winner_id, is_bye, status')
     .eq('tournament_id', tournamentId)
     .neq('stage', 'group')
+  // Neprebrana mreža ne sme biti videti kot »ni kaj napredovati«.
+  if (berljivost) throw berljivost
   const rows = (data ?? []) as Array<KoMatchRow & { status: string }>
   if (rows.length === 0) return
   // Zanka: zamenjava ekipe lahko ponastavi že odigrano tekmo in s tem sprosti

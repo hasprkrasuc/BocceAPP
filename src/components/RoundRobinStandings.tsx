@@ -60,6 +60,7 @@ export default function RoundRobinStandings({ matches, registrations, canScore, 
           <span className={`flex-1 text-right truncate ${aWins ? 'font-semibold text-gray-900' : 'text-gray-600'}`}>{nameOf(m.team_a_id)}</span>
           <span className="font-mono text-gray-800 whitespace-nowrap px-2">
             {m.score_a ?? '–'} : {m.score_b ?? '–'}
+            {m.caka && <span className="ml-1 text-amber-700 animate-pulse" title="Shranjujem">⏳</span>}
           </span>
           <span className={`flex-1 truncate ${bWins ? 'font-semibold text-gray-900' : 'text-gray-600'}`}>{nameOf(m.team_b_id)}</span>
           {canScore && (

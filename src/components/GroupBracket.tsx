@@ -64,6 +64,7 @@ function MatchRow({ match, onEnterScore, isAdmin, canScore, judgeName }: MatchRo
           T{match.match_number} · {matchTypeLabel(match.match_type)}
         </span>
         {match.is_bye && <span className="text-xs text-gray-400 italic">prosta</span>}
+        {match.caka && <span className="text-xs text-amber-700 animate-pulse">⏳ shranjujem</span>}
       </div>
 
       <div className="space-y-1">
