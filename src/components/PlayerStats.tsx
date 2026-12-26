@@ -8,7 +8,7 @@ import {
   type PlayerSeasonSummary, type RangCategory,
 } from '../lib/rangLestvica'
 import { findPlayerRankInCategories, type CategoryPlayerRank } from '../lib/findPlayerRank'
-import { useAuth } from '../contexts/AuthContext'
+import { useSvezRang } from '../lib/useSvezRang'
 
 /**
  * Statistika enega igralca: sezone z rangom, ligaška pot in turnirji.
@@ -35,7 +35,7 @@ interface LigaskaPot {
 }
 
 export default function PlayerStats({ playerId }: { playerId: string }) {
-  const { user } = useAuth()
+  const sveze = useSvezRang()
   const [sezone, setSezone] = useState<PlayerSeasonSummary[]>([])
   const [pot, setPot] = useState<LigaskaPot[]>([])
   const [turnirji, setTurnirji] = useState<PlayerStatistics[]>([])
@@ -94,8 +94,7 @@ export default function PlayerStats({ playerId }: { playerId: string }) {
     if (!playerId) return
     let opusceno = false
     setNalagamRang(true)
-    // Prijavljeni je lahko pravkar kaj vpisal — njemu predpomnjene lestvice ne kažemo.
-    computeRangLestvica({ sveze: !!user })
+    computeRangLestvica({ sveze })
       .then(({ byCategory }) => { if (!opusceno) setRang(findPlayerRankInCategories(byCategory, playerId)) })
       .catch(() => { if (!opusceno) setRang(null) })
       .finally(() => { if (!opusceno) setNalagamRang(false) })
