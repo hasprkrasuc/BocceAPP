@@ -15,7 +15,7 @@ import { drawKnockout, insertKnockoutBracket } from '../../lib/knockoutDraw'
 import { pairsFromSeededTeams, preRoundFirstRoundPairs, crossPairs, KO_STAGE_ORDER } from '../../engines/knockout'
 import { computeRangLestvica } from '../../lib/rangLestvica'
 import {
-  rangPoIgralcu, spoliIgralcev, potrebujeRocnoNosilnoVrednost, PRAZEN_RANG, type RangPoKategorijah,
+  rangPoIgralcu, spoliIgralcev, potrebujeRocnoNosilnoVrednost, type RangPoKategorijah,
 } from '../../engines/rangNosilci'
 import { birthYearOf, youthLevel } from '../../engines/doubleRegistration'
 import { loadTournamentPlayers, PRIJAVA_SELECT } from '../../lib/tournamentPlayers'
@@ -299,8 +299,10 @@ export default function TournamentEdit() {
     setRangLoading(true)
     try {
       setRangLestvica((await computeRangLestvica({ sveze: true })).byCategory)
-    } catch {
-      setRangLestvica(PRAZEN_RANG)
+    } catch (e) {
+      // Brez lestvice ne nadaljujemo z ničlami: žreb bi bil videti nosilen,
+      // bil pa bi naključen. Gumb za žreb jo poskusi naložiti znova.
+      setMessage(`❌ Rang lestvice ni bilo mogoče naložiti: ${(e as Error).message}`)
     }
     setRangLoading(false)
   }
@@ -2009,6 +2011,11 @@ export default function TournamentEdit() {
               <div className="flex items-center justify-between mb-2">
                 <p className="text-sm font-semibold text-gray-700">Nosilci po rang lestvici (bobni)</p>
                 {rangLoading && <span className="text-xs text-gray-400 italic">nalagam rang…</span>}
+                {!rangLoading && rangByPlayer === null && (
+                  <button onClick={ensureRang} className="text-xs text-red-600 underline">
+                    Rang ni naložen — vrednosti niso prave. Poskusi znova
+                  </button>
+                )}
               </div>
               <p className="text-xs text-gray-500 mb-3">
                 Nosilna vrednost = {isPair ? 'vsota rang točk para' : 'rang točke igralca'}. Bobnov je {dist.groups5 > 0 ? 5 : dist.groups4 > 0 ? 4 : 3}
