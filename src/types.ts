@@ -187,6 +187,8 @@ export interface Match {
   judge_id: string | null
   team_a?: GroupTeam
   team_b?: GroupTeam
+  /** Samo na odjemalcu: vpis rezultata še čaka na potrditev strežnika. */
+  caka?: boolean
 }
 
 export type LeagueSeasonFormat = 'flat' | 'groups' | 'split' | 'pokal' | 'turnir'

@@ -7,7 +7,7 @@ import { type KrogIzbijanja } from '../engines/izbijanje'
 import { imeIzbijanja } from '../lib/izbijanjePrijave'
 import { loadTournamentPlayers } from '../lib/tournamentPlayers'
 import { useRealtimeTable, mergeRowById } from '../lib/useRealtimeTable'
-import { vpisiOptimisticno, ustvariVrsto, prekrijCakajoce } from '../lib/optimisticniVpis'
+import { vpisiOptimisticno, ustvariVrsto, zRokom, CakajociVpisi } from '../lib/optimisticniVpis'
 import { useAuth } from '../contexts/AuthContext'
 import GroupBracket, { type JudgeOption } from '../components/GroupBracket'
 import KnockoutBracket from '../components/KnockoutBracket'
@@ -25,6 +25,10 @@ import type {
   Tournament, TournamentGroup, Match, TournamentRegistration,
   TournamentStatus, TournamentCategory, TournamentKind, UserProfile, GroupSize,
 } from '../types'
+
+/** Po tem času velja, da zapisa ne bo; vrsta vpisov ne sme ostati zamašena. */
+const ROK_ZAPISA_MS = 15_000
+const ROK_NADALJEVANJA_MS = 30_000
 
 const CATEGORY_LABELS: Record<TournamentCategory, string> = {
   men: 'Moški', women: 'Ženske', u18: 'U18', mixed: 'Mešano',
@@ -240,11 +244,16 @@ export function TournamentDetail() {
   const [scoreMatch, setScoreMatch] = useState<Match | null>(null)
   // Vpisi rezultatov, ki še čakajo na strežnik (glej lib/optimisticniVpis).
   const vrsta = useRef(ustvariVrsto())
-  const cakajoci = useRef(new Map<string, { zeton: number; vpis: Partial<Match> }>())
-  const zeton = useRef(0)
+  const cakajoci = useRef(new CakajociVpisi<Match>())
   const zivo = useRef(true)
   const [steviloCakajocih, setSteviloCakajocih] = useState(0)
-  const [napakaVpisa, setNapakaVpisa] = useState('')
+  // Napake po tekmah: nov vpis ene tekme ne sme skriti opozorila o drugi.
+  const [napakeVpisa, setNapakeVpisa] = useState<Record<string, string>>({})
+  const skrijNapako = (matchId: string) => setNapakeVpisa(prev => {
+    const ostale = { ...prev }
+    delete ostale[matchId]
+    return ostale
+  })
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [regForm, setRegForm] = useState({ partner: '' })
@@ -320,22 +329,26 @@ export function TournamentDetail() {
     onUpdate: row => {
       // Embedi (team_a, team_b z registracijami) niso del payloada, zato jih
       // mergeRowById ohrani.
-      setMatches(prev => mergeRowById(prev, row))
+      // Vrstica s strežnika ne sme povoziti vpisa, ki še čaka na zapis.
+      setMatches(prev => cakajoci.current.prekrij(mergeRowById(prev, row)))
     },
     onStructuralChange: () => { load() },
     onResume: () => { load() },
   })
 
-  async function load() {
+  /** `tiho`: osvežitev po neuspelem vpisu ne sme prekriti strani z napako. */
+  async function load(tiho = false) {
     if (!id) return
     try {
-      const [{ data: t, error: tErr }, { data: g }, { data: m }, { data: r }] = await Promise.all([
+      const [{ data: t, error: tErr }, { data: g, error: gErr }, { data: m, error: mErr }, { data: r, error: rErr }] = await Promise.all([
         supabase.from('tournaments').select('*').eq('id', id).single(),
         supabase.from('tournament_groups').select('*').eq('tournament_id', id).order('group_number'),
         supabase.from('matches').select(`*, team_a:group_teams!matches_team_a_id_fkey(*, registration:tournament_registrations(*, player1:users!tournament_registrations_player1_id_fkey(${USER_PUBLIC_COLS}), player2:users!tournament_registrations_player2_id_fkey(${USER_PUBLIC_COLS}), guest1:guest_players!tournament_registrations_player1_guest_id_fkey(*), guest2:guest_players!tournament_registrations_player2_guest_id_fkey(*))), team_b:group_teams!matches_team_b_id_fkey(*, registration:tournament_registrations(*, player1:users!tournament_registrations_player1_id_fkey(${USER_PUBLIC_COLS}), player2:users!tournament_registrations_player2_id_fkey(${USER_PUBLIC_COLS}), guest1:guest_players!tournament_registrations_player1_guest_id_fkey(*), guest2:guest_players!tournament_registrations_player2_guest_id_fkey(*)))`).eq('tournament_id', id),
         supabase.from('tournament_registrations').select(`*, player1:users!tournament_registrations_player1_id_fkey(${USER_PUBLIC_COLS}), player2:users!tournament_registrations_player2_id_fkey(${USER_PUBLIC_COLS}), guest1:guest_players!tournament_registrations_player1_guest_id_fkey(*), guest2:guest_players!tournament_registrations_player2_guest_id_fkey(*)`).eq('tournament_id', id),
       ])
       if (tErr) throw tErr
+      // Pri tihi osvežitvi delno neuspelo branje ne sme izprazniti zaslona.
+      if (tiho && (gErr || mErr || rErr)) return
       setTournament(t as Tournament)
 
       // Izidi izbijanja so svoja tabela — pri drugih sistemih je preprosto prazna.
@@ -346,7 +359,7 @@ export function TournamentDetail() {
       if (izErr) throw izErr
       setIzbijanje((iz ?? []) as unknown as IzbijanjeIzid[])
       setGroups((g ?? []) as TournamentGroup[])
-      setMatches(prekrijCakajoce((m ?? []) as Match[], cakajoci.current))
+      setMatches(cakajoci.current.prekrij((m ?? []) as Match[]))
       const regs = (r ?? []) as TournamentRegistration[]
       setRegistrations(regs)
       if (user) {
@@ -362,7 +375,7 @@ export function TournamentDetail() {
         setMyReg(mine ?? null)
       }
     } catch (e) {
-      setLoadError((e as Error).message)
+      if (!tiho) setLoadError((e as Error).message)
     } finally {
       setLoading(false)
     }
@@ -442,43 +455,60 @@ export function TournamentDetail() {
   }
 
   /**
-   * Vpis rezultata: tekma se na zaslonu zaključi takoj in okno se zapre,
-   * strežnik sledi v ozadju (zapis, napredovanje, končni vrstni red). Če zapis
-   * pade, se tekma povrne in pokaže napaka.
+   * Vpis rezultata: tekma se na zaslonu zaključi takoj (z oznako »shranjujem«)
+   * in okno se zapre, strežnik sledi v ozadju (zapis, napredovanje, končni
+   * vrstni red). Če zapis pade ali ga strežnik zavrne, se tekma povrne.
    */
   async function handleSaveScore(match: Match, scoreA: number, scoreB: number) {
     // Remi (le pri vsak z vsakim, glej ScoreModal) nima zmagovalca. Lestvica
     // vsak z vsakim šteje po izidu, ne po winner_id; izločilni del in rang
     // lestvica berejo winner_id le pri izločilnih tekmah, kjer remija ni.
     const winnerId = scoreA === scoreB ? null : scoreA > scoreB ? match.team_a_id : match.team_b_id
-    const vpis: Partial<Match> = { score_a: scoreA, score_b: scoreB, winner_id: winnerId, status: 'completed' }
+    const zapis = { score_a: scoreA, score_b: scoreB, winner_id: winnerId, status: 'completed' as const }
+    const vpis: Partial<Match> = { ...zapis, caka: true }
     const prej: Partial<Match> = {
-      score_a: match.score_a, score_b: match.score_b, winner_id: match.winner_id, status: match.status,
+      score_a: match.score_a, score_b: match.score_b, winner_id: match.winner_id, status: match.status, caka: false,
     }
-    const ta = ++zeton.current
-    const jeNajnovejsi = () => cakajoci.current.get(match.id)?.zeton === ta
+    let zeton = 0
 
     void vpisiOptimisticno(vrsta.current, {
       uporabi: () => {
-        cakajoci.current.set(match.id, { zeton: ta, vpis })
+        zeton = cakajoci.current.zacni(match.id, vpis, prej)
         setSteviloCakajocih(n => n + 1)
-        setNapakaVpisa('')
+        skrijNapako(match.id)
         setMatches(prev => mergeRowById(prev, { id: match.id, ...vpis }))
       },
       povrni: () => {
-        if (!jeNajnovejsi()) return
-        cakajoci.current.delete(match.id)
-        setMatches(prev => mergeRowById(prev, { id: match.id, ...prej }))
+        const nazaj = cakajoci.current.povrni(match.id, zeton)
+        if (nazaj) setMatches(prev => mergeRowById(prev, { id: match.id, ...nazaj }))
       },
       zapisi: async () => {
-        const { data, error } = await supabase.from('matches')
-          .update({ ...vpis, played_at: new Date().toISOString() }).eq('id', match.id).select('id')
-        if (error) throw error
-        // RLS zavrne pisanje brez napake — posodobljenih vrstic je enostavno nič.
-        if (!data?.length) throw new Error('nimaš pravice za vpis te tekme ali pa je ni več')
-        if (jeNajnovejsi()) cakajoci.current.delete(match.id)
+        const prekini = new AbortController()
+        const rok = setTimeout(() => prekini.abort(), ROK_ZAPISA_MS)
+        try {
+          // Filter po parih: če se je med čakanjem par spremenil (popravek
+          // prejšnje tekme), rezultat ne sme pasti na drugo dvojico.
+          let q = supabase.from('matches')
+            .update({ ...zapis, played_at: new Date().toISOString() }).eq('id', match.id)
+          q = match.team_a_id ? q.eq('team_a_id', match.team_a_id) : q.is('team_a_id', null)
+          q = match.team_b_id ? q.eq('team_b_id', match.team_b_id) : q.is('team_b_id', null)
+          const { data, error } = await q.select('id').abortSignal(prekini.signal)
+          if (prekini.signal.aborted) {
+            const e = new Error('strežnik se ni odzval pravočasno')
+            e.name = 'Rok'
+            throw e
+          }
+          if (error) throw error
+          // RLS in filter po parih zavrneta brez napake — posodobljenih vrstic ni.
+          if (!data?.length) throw new Error('pari so se medtem spremenili ali nimaš pravice za vpis te tekme')
+        } finally {
+          clearTimeout(rok)
+        }
+        if (cakajoci.current.potrdi(match.id, zeton, { ...zapis, caka: false })) {
+          setMatches(prev => mergeRowById(prev, { id: match.id, caka: false }))
+        }
       },
-      nadaljuj: async () => {
+      nadaljuj: () => zRokom((async () => {
         if (match.group_id) {
           // Pri sistemu vsak z vsakim napredovanja ni: vse tekme in vsi pari so
           // znani že ob žrebu. Predloge skupin (GROUP_TEMPLATES) bi po številki
@@ -492,15 +522,20 @@ export function TournamentDetail() {
         // Po zadnji tekmi državnega prvenstva se končni vrstni red zapiše sam;
         // dokler prvenstvo ni odigrano, klic ne naredi ničesar.
         await samodejnoZapisiVrstniRed(match.tournament_id)
-        await load()
-      },
+        // Zapisano je: neuspela osvežitev ne sme prekriti strani z napako.
+        await load(true)
+      })(), ROK_NADALJEVANJA_MS, 'strežnik se ni odzval pravočasno'),
       obNapaki: (faza, e) => {
         const tekma = `Tekma ${match.match_number} (${scoreA}:${scoreB})`
-        const besedilo = faza === 'zapis'
-          ? `${tekma} NI shranjena: ${e.message}. Vpiši rezultat znova.`
-          : `${tekma} je shranjena, napredovanje pa ni uspelo: ${e.message}. Osveži stran.`
-        if (zivo.current) setNapakaVpisa(besedilo)
+        const besedilo = faza === 'nadaljevanje'
+          ? `${tekma} je shranjena, napredovanje pa ni uspelo (${e.message}). Odpri »Popravi rezultat« in ga še enkrat shrani.`
+          : e.name === 'Rok'
+            ? `${tekma}: zapis ni potrjen (${e.message}). Preveri prikaz in ga po potrebi vpiši znova.`
+            : `${tekma} NI shranjena: ${e.message}. Vpiši rezultat znova.`
+        if (zivo.current) setNapakeVpisa(prev => ({ ...prev, [match.id]: besedilo }))
         else window.alert(besedilo)
+        // Uskladi zaslon s strežnikom (spremenjeni pari, pozno potrjen zapis).
+        if (faza === 'zapis') void load(true)
       },
     }).finally(() => setSteviloCakajocih(n => n - 1))
   }
@@ -846,14 +881,18 @@ export function TournamentDetail() {
         </div>
       )}
 
-      {napakaVpisa && (
-        <div role="alert" className="fixed bottom-4 inset-x-4 z-50 mx-auto max-w-lg bg-red-600 text-white
-                                     text-sm rounded-xl shadow-lg px-4 py-3 flex items-start gap-3">
-          <span className="flex-1">⚠ {napakaVpisa}</span>
-          <button onClick={() => setNapakaVpisa('')} className="font-bold" aria-label="Zapri">✕</button>
+      {Object.keys(napakeVpisa).length > 0 && (
+        <div className="fixed bottom-4 inset-x-4 z-50 mx-auto max-w-lg space-y-2">
+          {Object.entries(napakeVpisa).map(([matchId, besedilo]) => (
+            <div key={matchId} role="alert"
+              className="bg-red-600 text-white text-sm rounded-xl shadow-lg px-4 py-3 flex items-start gap-3">
+              <span className="flex-1">⚠ {besedilo}</span>
+              <button onClick={() => skrijNapako(matchId)} className="font-bold" aria-label="Zapri">✕</button>
+            </div>
+          ))}
         </div>
       )}
-      {steviloCakajocih > 0 && !napakaVpisa && (
+      {steviloCakajocih > 0 && Object.keys(napakeVpisa).length === 0 && (
         <div role="status" className="fixed bottom-4 right-4 z-40 bg-gray-800 text-white text-xs rounded-full shadow px-3 py-1.5">
           Shranjujem rezultat …
         </div>

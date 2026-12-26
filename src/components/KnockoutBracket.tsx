@@ -37,6 +37,7 @@ function KnockoutMatchCard({ match, isAdmin, onEnterScore, highlight = false, ju
       ${highlight ? 'border-bocce-gold/40' : 'border-gray-200'}`}>
       <div className="bg-gray-50 px-2 py-0.5 border-b border-gray-100">
         <span className="text-[10px] text-gray-500 font-medium">T{match.match_number}</span>
+        {match.caka && <span className="ml-2 text-[10px] text-amber-700 animate-pulse">⏳ shranjujem</span>}
       </div>
       <div className={`flex items-center justify-between px-2 py-1 border-b border-gray-100 ${winnerIsA ? 'bg-green-50' : ''}`}>
         <span className={`flex-1 break-words leading-tight ${winnerIsA ? 'font-semibold text-bocce-green' : 'text-gray-700'} ${!match.teamA ? 'text-gray-300 italic' : ''}`}>

@@ -1,5 +1,5 @@
-import { describe, test, expect } from 'vitest'
-import { ustvariVrsto, vpisiOptimisticno, prekrijCakajoce, type OptimisticniVpis } from './optimisticniVpis'
+import { describe, test, expect, vi } from 'vitest'
+import { ustvariVrsto, vpisiOptimisticno, zRokom, CakajociVpisi, type OptimisticniVpis } from './optimisticniVpis'
 
 /** Obljuba, ki jo test sam razreši — posnema počasen strežnik. */
 function rocna() {
@@ -60,15 +60,58 @@ describe('vpisiOptimisticno', () => {
   })
 })
 
-describe('prekrijCakajoce', () => {
+describe('CakajociVpisi', () => {
+  type V = { id: string; izid: string }
+  const nova = () => new CakajociVpisi<V>()
+
   test('čakajoči vpis prekrije prebrano vrstico, druge pusti', () => {
-    const vrstice = [{ id: 'a', status: 'pending', n: 1 }, { id: 'b', status: 'pending', n: 2 }]
-    expect(prekrijCakajoce(vrstice, new Map([['b', { vpis: { status: 'completed' } }]])))
-      .toEqual([vrstice[0], { id: 'b', status: 'completed', n: 2 }])
+    const k = nova()
+    const vrstice = [{ id: 'a', izid: '-' }, { id: 'b', izid: '-' }]
+    expect(k.prekrij(vrstice)).toBe(vrstice)
+    k.zacni('b', { izid: '13:7' }, { izid: '-' })
+    expect(k.prekrij(vrstice)).toEqual([vrstice[0], { id: 'b', izid: '13:7' }])
   })
 
-  test('brez čakajočih vrne isti seznam', () => {
-    const vrstice = [{ id: 'a' }]
-    expect(prekrijCakajoce(vrstice, new Map())).toBe(vrstice)
+  test('neuspeh povrne prejšnje stanje, uspeh vpis sprosti', () => {
+    const k = nova()
+    const z = k.zacni('a', { izid: '13:7' }, { izid: '-' })
+    expect(k.povrni('a', z)).toEqual({ izid: '-' })
+    const y = k.zacni('a', { izid: '13:7' }, { izid: '-' })
+    expect(k.potrdi('a', y, { izid: '13:7' })).toBe(true)
+    expect(k.prekrij([{ id: 'a', izid: 'x' }])).toEqual([{ id: 'a', izid: 'x' }])
+  })
+
+  test('dva neuspela vpisa iste tekme: povrne na potrjeno, ne na prvi vpis', () => {
+    const k = nova()
+    const prvi = k.zacni('a', { izid: '13:7' }, { izid: '-' })
+    const drugi = k.zacni('a', { izid: '13:8' }, { izid: '13:7' })
+    expect(k.povrni('a', prvi)).toBeNull()
+    expect(k.povrni('a', drugi)).toEqual({ izid: '-' })
+  })
+
+  test('prvi uspe, drugi pade: povrne na zapisani prvi vpis', () => {
+    const k = nova()
+    const prvi = k.zacni('a', { izid: '13:7' }, { izid: '-' })
+    const drugi = k.zacni('a', { izid: '13:8' }, { izid: '13:7' })
+    expect(k.potrdi('a', prvi, { izid: '13:7' })).toBe(false)
+    expect(k.povrni('a', drugi)).toEqual({ izid: '13:7' })
+  })
+})
+
+describe('zRokom', () => {
+  test('zastali strežnik po roku vrže, vrsta pa gre naprej', async () => {
+    vi.useFakeTimers()
+    const dnevnik: string[] = []
+    const vrsta = ustvariVrsto()
+    const a = vpisiOptimisticno(vrsta, vpis(dnevnik, { zapisi: () => zRokom(new Promise<void>(() => {}), 1000, 'rok') }))
+    const b = vpisiOptimisticno(vrsta, vpis(dnevnik, { zapisi: async () => { dnevnik.push('zapisi B') } }))
+    await vi.advanceTimersByTimeAsync(1001)
+    await Promise.all([a, b])
+    vi.useRealTimers()
+    expect(dnevnik).toEqual(['uporabi', 'uporabi', 'povrni', 'napaka:zapis', 'zapisi B', 'nadaljuj'])
+  })
+
+  test('pravočasen odgovor pride skozi', async () => {
+    await expect(zRokom(Promise.resolve(7), 1000, 'rok')).resolves.toBe(7)
   })
 })

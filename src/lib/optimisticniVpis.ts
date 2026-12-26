@@ -49,14 +49,55 @@ export function vpisiOptimisticno(vrsta: Vrsta, v: OptimisticniVpis): Promise<vo
   })
 }
 
-/** Sveže prebrane vrstice ne smejo pobrisati vpisov, ki še čakajo na zapis. */
-export function prekrijCakajoce<T extends { id: string }>(
-  vrstice: T[],
-  cakajoci: ReadonlyMap<string, { vpis: Partial<T> }>,
-): T[] {
-  if (cakajoci.size === 0) return vrstice
-  return vrstice.map(v => {
-    const c = cakajoci.get(v.id)
-    return c ? { ...v, ...c.vpis } : v
+/** Obljuba z rokom: po `ms` zavrne s `sporocilo`; delo samo teče naprej. */
+export function zRokom<T>(delo: Promise<T>, ms: number, sporocilo: string): Promise<T> {
+  return new Promise<T>((razresi, zavrni) => {
+    const rok = setTimeout(() => zavrni(new Error(sporocilo)), ms)
+    delo.then(
+      v => { clearTimeout(rok); razresi(v) },
+      e => { clearTimeout(rok); zavrni(e) },
+    )
   })
+}
+
+/**
+ * Vpisi, ki še čakajo na strežnik, po id-ju vrstice. Vrstica se ob napaki
+ * povrne na zadnje POTRJENO stanje — ne na prejšnji, še nepotrjen vpis.
+ */
+export class CakajociVpisi<T> {
+  private vpisi = new Map<string, { zeton: number; vpis: Partial<T>; potrjeno: Partial<T> }>()
+  private zadnji = 0
+
+  /** Nov vpis; vrne žeton, s katerim se pozneje potrdi ali povrne. */
+  zacni(id: string, vpis: Partial<T>, prej: Partial<T>): number {
+    const zeton = ++this.zadnji
+    this.vpisi.set(id, { zeton, vpis, potrjeno: this.vpisi.get(id)?.potrjeno ?? prej })
+    return zeton
+  }
+
+  /** Uspel zapis. Vrne true, če za to vrstico ne čaka noben novejši vpis. */
+  potrdi(id: string, zeton: number, zapisano: Partial<T>): boolean {
+    const c = this.vpisi.get(id)
+    if (!c) return true
+    if (c.zeton !== zeton) { c.potrjeno = zapisano; return false }
+    this.vpisi.delete(id)
+    return true
+  }
+
+  /** Neuspel zapis. Vrne stanje za povrnitev ali null, kadar čaka novejši vpis. */
+  povrni(id: string, zeton: number): Partial<T> | null {
+    const c = this.vpisi.get(id)
+    if (!c || c.zeton !== zeton) return null
+    this.vpisi.delete(id)
+    return c.potrjeno
+  }
+
+  /** Sveže prebrane vrstice ne smejo pobrisati vpisov, ki še čakajo. */
+  prekrij<V extends T & { id: string }>(vrstice: V[]): V[] {
+    if (this.vpisi.size === 0) return vrstice
+    return vrstice.map(v => {
+      const c = this.vpisi.get(v.id)
+      return c ? { ...v, ...c.vpis } : v
+    })
+  }
 }
