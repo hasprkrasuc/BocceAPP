@@ -64,7 +64,7 @@ export default function ZivZreb() {
       setPrijave((r ?? []) as unknown as TournamentRegistration[])
       setObstojeceSkupine(count ?? 0)
 
-      const rang = await computeRangLestvica()
+      const rang = await computeRangLestvica({ sveze: true })
       setRangByPlayer(rangPoIgralcu(
         (t as Tournament | null)?.category, rang.byCategory,
         spoliIgralcev((r ?? []) as unknown as TournamentRegistration[])))

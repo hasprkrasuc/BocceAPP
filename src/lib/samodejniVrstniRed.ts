@@ -22,6 +22,7 @@ import {
 } from '../engines/roundRobin'
 import { teamDisplayName } from '../engines/tournament'
 import { PRIJAVA_SELECT } from './tournamentPlayers'
+import { razveljaviRangLestvico } from './rangLestvica'
 import type { MatchStage, TournamentRegistration } from '../types'
 
 interface VrsticaTekme {
@@ -86,6 +87,7 @@ export async function samodejnoZapisiVrstniRed(tournamentId: string): Promise<vo
         .update({ final_rank: mesto }).eq('id', regId).eq('tournament_id', tournamentId)
       if (error) throw error
     }
+    razveljaviRangLestvico()
   } catch (e) {
     console.warn('Samodejni zapis vrstnega reda ni uspel:', (e as Error).message)
   }
@@ -128,4 +130,5 @@ async function zapisiVsakZVsakim(tournamentId: string): Promise<void> {
       .update({ final_rank: mesto }).eq('id', regId).eq('tournament_id', tournamentId)
     if (error) throw error
   }
+  razveljaviRangLestvico()
 }
