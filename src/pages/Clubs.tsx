@@ -15,7 +15,7 @@ function ClubCard({ c }: { c: Club }) {
       className="bg-white border border-gray-200 rounded-xl p-5 hover:border-bocce-green hover:shadow-sm transition-all flex items-center gap-4">
       <div className="flex-shrink-0">
         {c.logo_url ? (
-          <img src={c.logo_url} alt={c.name} className="w-14 h-14 rounded-lg object-contain bg-gray-50 border border-gray-100" />
+          <img loading="lazy" decoding="async" src={c.logo_url} alt={c.name} className="w-14 h-14 rounded-lg object-contain bg-gray-50 border border-gray-100" />
         ) : (
           <div className="w-14 h-14 rounded-lg bg-bocce-green/10 flex items-center justify-center text-2xl font-bold text-bocce-green">
             {(c.short_name ?? c.name).charAt(0)}
@@ -192,7 +192,7 @@ export function ClubDetail() {
               <Link key={m.id} to={`/igraci/${m.id}`}
                 className="bg-white border border-gray-200 rounded-xl p-4 flex items-center gap-3 hover:border-bocce-green hover:shadow-sm transition-all">
                 {m.photo_url ? (
-                  <img src={m.photo_url} alt={m.full_name ?? ''}
+                  <img loading="lazy" decoding="async" src={m.photo_url} alt={m.full_name ?? ''}
                     className="w-12 h-12 rounded-full object-cover flex-shrink-0 border border-gray-200" />
                 ) : (
                   <div className="w-12 h-12 rounded-full bg-bocce-green/10 flex items-center justify-center text-lg font-bold text-bocce-green flex-shrink-0">
