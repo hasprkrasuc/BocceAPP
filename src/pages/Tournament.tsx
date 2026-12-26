@@ -7,7 +7,8 @@ import { type KrogIzbijanja } from '../engines/izbijanje'
 import { imeIzbijanja } from '../lib/izbijanjePrijave'
 import { loadTournamentPlayers } from '../lib/tournamentPlayers'
 import { useRealtimeTable, mergeRowById } from '../lib/useRealtimeTable'
-import { vpisiOptimisticno, ustvariVrsto, zRokom, CakajociVpisi } from '../lib/optimisticniVpis'
+import { vpisiOptimisticno, ustvariVrsto, zRokom, zapisiSPreverjanjem, CakajociVpisi } from '../lib/optimisticniVpis'
+import { zapisiRezultat, jeRezultatZapisan } from '../lib/vpisRezultata'
 import { useAuth } from '../contexts/AuthContext'
 import GroupBracket, { type JudgeOption } from '../components/GroupBracket'
 import KnockoutBracket from '../components/KnockoutBracket'
@@ -26,8 +27,7 @@ import type {
   TournamentStatus, TournamentCategory, TournamentKind, UserProfile, GroupSize,
 } from '../types'
 
-/** Po tem času velja, da zapisa ne bo; vrsta vpisov ne sme ostati zamašena. */
-const ROK_ZAPISA_MS = 15_000
+/** Zastalo napredovanje ne sme zamašiti vrste vpisov. */
 const ROK_NADALJEVANJA_MS = 30_000
 
 const CATEGORY_LABELS: Record<TournamentCategory, string> = {
@@ -332,8 +332,9 @@ export function TournamentDetail() {
       // Vrstica s strežnika ne sme povoziti vpisa, ki še čaka na zapis.
       setMatches(prev => cakajoci.current.prekrij(mergeRowById(prev, row)))
     },
-    onStructuralChange: () => { load() },
-    onResume: () => { load() },
+    // Med čakajočim vpisom neuspela osvežitev ne sme zamenjati strani z napako.
+    onStructuralChange: () => { load(cakajoci.current.kajCaka) },
+    onResume: () => { load(cakajoci.current.kajCaka) },
   })
 
   /** `tiho`: osvežitev po neuspelem vpisu ne sme prekriti strani z napako. */
@@ -483,27 +484,10 @@ export function TournamentDetail() {
         if (nazaj) setMatches(prev => mergeRowById(prev, { id: match.id, ...nazaj }))
       },
       zapisi: async () => {
-        const prekini = new AbortController()
-        const rok = setTimeout(() => prekini.abort(), ROK_ZAPISA_MS)
-        try {
-          // Filter po parih: če se je med čakanjem par spremenil (popravek
-          // prejšnje tekme), rezultat ne sme pasti na drugo dvojico.
-          let q = supabase.from('matches')
-            .update({ ...zapis, played_at: new Date().toISOString() }).eq('id', match.id)
-          q = match.team_a_id ? q.eq('team_a_id', match.team_a_id) : q.is('team_a_id', null)
-          q = match.team_b_id ? q.eq('team_b_id', match.team_b_id) : q.is('team_b_id', null)
-          const { data, error } = await q.select('id').abortSignal(prekini.signal)
-          if (prekini.signal.aborted) {
-            const e = new Error('strežnik se ni odzval pravočasno')
-            e.name = 'Rok'
-            throw e
-          }
-          if (error) throw error
-          // RLS in filter po parih zavrneta brez napake — posodobljenih vrstic ni.
-          if (!data?.length) throw new Error('pari so se medtem spremenili ali nimaš pravice za vpis te tekme')
-        } finally {
-          clearTimeout(rok)
-        }
+        await zapisiSPreverjanjem(
+          () => zapisiRezultat(match, zapis),
+          () => jeRezultatZapisan(match, zapis),
+        )
         if (cakajoci.current.potrdi(match.id, zeton, { ...zapis, caka: false })) {
           setMatches(prev => mergeRowById(prev, { id: match.id, caka: false }))
         }
@@ -529,8 +513,8 @@ export function TournamentDetail() {
         const tekma = `Tekma ${match.match_number} (${scoreA}:${scoreB})`
         const besedilo = faza === 'nadaljevanje'
           ? `${tekma} je shranjena, napredovanje pa ni uspelo (${e.message}). Odpri »Popravi rezultat« in ga še enkrat shrani.`
-          : e.name === 'Rok'
-            ? `${tekma}: zapis ni potrjen (${e.message}). Preveri prikaz in ga po potrebi vpiši znova.`
+          : e.name === 'NepreverjenZapis'
+            ? `${tekma}: zapisa ni bilo mogoče potrditi (${e.message}). Ko bo povezava, rezultat še enkrat shrani — tudi če je tekma videti zaključena.`
             : `${tekma} NI shranjena: ${e.message}. Vpiši rezultat znova.`
         if (zivo.current) setNapakeVpisa(prev => ({ ...prev, [match.id]: besedilo }))
         else window.alert(besedilo)

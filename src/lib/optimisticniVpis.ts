@@ -60,6 +60,38 @@ export function zRokom<T>(delo: Promise<T>, ms: number, sporocilo: string): Prom
   })
 }
 
+/** Zapisa ni bilo mogoče potrditi niti s ponovnim branjem. */
+export class NepreverjenZapis extends Error {
+  constructor(vzrok: Error) {
+    super(vzrok.message)
+    this.name = 'NepreverjenZapis'
+  }
+}
+
+/**
+ * Napaka pri zapisu še ne pomeni, da vpisa na strežniku ni: odgovor se lahko
+ * izgubi ali zamudi (šibka povezava, zaklenjen telefon). Zato vrstico ob napaki
+ * preberemo; če vpis že nosi, velja za zapisanega in delo teče naprej.
+ *
+ * @param preveri true = zapisano, false = ni; če vrže, tega ne vemo
+ */
+export async function zapisiSPreverjanjem(
+  zapisi: () => Promise<void>,
+  preveri: () => Promise<boolean>,
+): Promise<void> {
+  try {
+    await zapisi()
+  } catch (e) {
+    let zapisano: boolean
+    try {
+      zapisano = await preveri()
+    } catch {
+      throw new NepreverjenZapis(e as Error)
+    }
+    if (!zapisano) throw e
+  }
+}
+
 /**
  * Vpisi, ki še čakajo na strežnik, po id-ju vrstice. Vrstica se ob napaki
  * povrne na zadnje POTRJENO stanje — ne na prejšnji, še nepotrjen vpis.
@@ -90,6 +122,10 @@ export class CakajociVpisi<T> {
     if (!c || c.zeton !== zeton) return null
     this.vpisi.delete(id)
     return c.potrjeno
+  }
+
+  get kajCaka(): boolean {
+    return this.vpisi.size > 0
   }
 
   /** Sveže prebrane vrstice ne smejo pobrisati vpisov, ki še čakajo. */

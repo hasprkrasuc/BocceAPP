@@ -1,5 +1,8 @@
 import { describe, test, expect, vi } from 'vitest'
-import { ustvariVrsto, vpisiOptimisticno, zRokom, CakajociVpisi, type OptimisticniVpis } from './optimisticniVpis'
+import {
+  ustvariVrsto, vpisiOptimisticno, zRokom, zapisiSPreverjanjem, CakajociVpisi, NepreverjenZapis,
+  type OptimisticniVpis,
+} from './optimisticniVpis'
 
 /** Obljuba, ki jo test sam razreši — posnema počasen strežnik. */
 function rocna() {
@@ -113,5 +116,29 @@ describe('zRokom', () => {
 
   test('pravočasen odgovor pride skozi', async () => {
     await expect(zRokom(Promise.resolve(7), 1000, 'rok')).resolves.toBe(7)
+  })
+})
+
+describe('zapisiSPreverjanjem', () => {
+  const pade = async () => { throw new Error('brez odgovora') }
+
+  test('potrjen zapis ne preverja', async () => {
+    const preveri = vi.fn()
+    await zapisiSPreverjanjem(async () => {}, preveri)
+    expect(preveri).not.toHaveBeenCalled()
+  })
+
+  test('izgubljen odgovor: vrstica vpis že nosi — velja za zapisanega', async () => {
+    await expect(zapisiSPreverjanjem(pade, async () => true)).resolves.toBeUndefined()
+  })
+
+  test('vpisa ni: vrže prvotno napako', async () => {
+    await expect(zapisiSPreverjanjem(pade, async () => false)).rejects.toThrow('brez odgovora')
+  })
+
+  test('tudi preverjanje pade: ne vemo', async () => {
+    const p = zapisiSPreverjanjem(pade, async () => { throw new Error('offline') })
+    await expect(p).rejects.toBeInstanceOf(NepreverjenZapis)
+    await expect(p).rejects.toThrow('brez odgovora')
   })
 })
