@@ -20,7 +20,10 @@ export async function pomanjsajSliko(izvirnik: Blob, najvec: number): Promise<Bl
     ris.imageSmoothingEnabled = true
     ris.imageSmoothingQuality = 'high'
     ris.drawImage(slika, 0, 0, mere.sirina, mere.visina)
-    const tip = izvirnik.type === 'image/jpeg' ? 'image/jpeg' : 'image/webp'
+    // Po vsebini in ne po `type`: ta pride iz končnice datoteke, PNG s končnico
+    // .jpg pa bi kot JPEG izgubil prosojnost (črno ozadje).
+    const glava = new Uint8Array(await izvirnik.slice(0, 2).arrayBuffer())
+    const tip = glava[0] === 0xff && glava[1] === 0xd8 ? 'image/jpeg' : 'image/webp'
     const nova = await new Promise<Blob | null>(r => platno.toBlob(r, tip, 0.9))
     return nova && nova.size < izvirnik.size ? nova : null
   } finally {
