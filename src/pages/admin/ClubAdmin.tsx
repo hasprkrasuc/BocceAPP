@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../../supabase'
 import ImageUpload from '../../components/ImageUpload'
+import PomanjsajLogotipe from '../../components/PomanjsajLogotipe'
+import { NAJVEC_LOGO } from '../../lib/logotipi'
 import type { Club } from '../../types'
 
 type ClubForm = {
@@ -261,6 +263,7 @@ export default function ClubAdmin() {
                     onUpload={url => setForm(f => ({ ...f, logo_url: url }))}
                     label="Logotip kluba"
                     shape="square"
+                    najvecStranica={NAJVEC_LOGO}
                   />
                   <ImageUpload
                     bucket="media"
@@ -309,6 +312,8 @@ export default function ClubAdmin() {
           + Nov klub
         </button>
       </div>
+
+      <PomanjsajLogotipe klubi={clubs} onKonec={load} />
 
       {/* Nov klub se odpre na vrhu; urejanje obstoječega pod njegovo vrstico. */}
       {showForm && !editing && obrazec()}

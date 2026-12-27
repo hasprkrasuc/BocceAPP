@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { supabase } from '../supabase'
+import { koncnicaSlike } from '../lib/logotipi'
+import { pomanjsajSliko } from '../lib/pomanjsajSliko'
 
 interface Props {
   bucket: string
@@ -8,11 +10,13 @@ interface Props {
   onUpload: (url: string) => void
   label?: string
   shape?: 'square' | 'round' | 'wide'
+  /** Najdaljša stranica shranjene slike v pikah — večje brskalnik prej pomanjša. */
+  najvecStranica?: number
 }
 
 export default function ImageUpload({
   bucket, path, currentUrl, onUpload,
-  label = 'Naloži sliko', shape = 'square',
+  label = 'Naloži sliko', shape = 'square', najvecStranica,
 }: Props) {
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
@@ -23,11 +27,14 @@ export default function ImageUpload({
     setUploading(true)
     setError('')
     try {
-      const ext = file.name.split('.').pop()
+      // Če pomanjšanje ne uspe ali ne prinese nič, gre gor izvirnik.
+      const mala = najvecStranica ? await pomanjsajSliko(file, najvecStranica).catch(() => null) : null
+      const ext = mala ? koncnicaSlike(mala.type) : file.name.split('.').pop()
       const filePath = `${path}-${Date.now()}.${ext}`
       const { error: uploadError } = await supabase.storage
         .from(bucket)
-        .upload(filePath, file, { upsert: true })
+        // Ime je enkratno, zato ga brskalnik lahko hrani leto dni.
+        .upload(filePath, mala ?? file, { upsert: true, ...(najvecStranica ? { cacheControl: '31536000' } : {}) })
       if (uploadError) throw uploadError
       const { data } = supabase.storage.from(bucket).getPublicUrl(filePath)
       onUpload(data.publicUrl)
