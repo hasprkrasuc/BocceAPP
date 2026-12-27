@@ -29,6 +29,7 @@ import { sporociloNapake, brezUcinka } from '../../lib/napakeBaze'
 import { jePokalniFormat } from '../../engines/rangSistem'
 import { najdiKlub, predlagajPovezave, type KlubZaUjemanje } from '../../engines/ujemanjeKlubov'
 import KlubskiGrb, { logoEkipe } from '../../components/KlubskiGrb'
+import { NAJVEC_LOGO } from '../../lib/logotipi'
 import ImageUpload from '../../components/ImageUpload'
 import {
   polfinale, finale, zmagovalecSerije, prvoKoloPolfinala, prvoKoloFinala,
@@ -1775,6 +1776,7 @@ export default function LeagueAdmin() {
                           onUpload={url => saveTeamLogo(team.id, url)}
                           label="Logotip / zastava"
                           shape="square"
+                          najvecStranica={NAJVEC_LOGO}
                         />
                         {team.logo_url && (
                           <button onClick={() => saveTeamLogo(team.id, null)}
